@@ -1,0 +1,3187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PSD to Live2D Studio — ブラウザ完結Live2Dモデル作成</title>
+  <meta name="description" content="PSDファイルから自動でパーツ認識・メッシュ分割・物理演算・フェイストラッキングを設定してLive2Dモデルを作成できるWebアプリ" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2'><polygon points='12 2 21 7 21 17 12 22 3 17 3 7 12 2'/><line x1='12' y1='2' x2='12' y2='22'/></svg>" />
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+  :root {
+    --background: #12151a;
+    --content: #161a21;
+    --card: #1c212b;
+    --sidebar: #181c24;
+    --border: #2a3140;
+    --card-border: #2a3140;
+    --foreground: #eef2f7;
+    --muted-foreground: #96a1b2;
+    --placeholder: #687385;
+    --code-foreground: #7dd3fc;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+    --secondary: #242b38;
+    --secondary-foreground: #dce4ef;
+    --error: #dc2626;
+    --chart-2: #10b981;
+    --chart-3: #f59e0b;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --background: #f5f7fa;
+      --content: #eef1f6;
+      --card: #ffffff;
+      --sidebar: #f8fafc;
+      --border: #d8dfe9;
+      --card-border: #d8dfe9;
+      --foreground: #141923;
+      --muted-foreground: #5c6678;
+      --placeholder: #8a94a6;
+      --code-foreground: #0369a1;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --secondary: #edf1f7;
+      --secondary-foreground: #1e2533;
+      --error: #dc2626;
+      --chart-2: #059669;
+      --chart-3: #d97706;
+    }
+  }
+</style>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+    }
+    .studio-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .studio-scroll::-webkit-scrollbar-track { background: transparent; }
+    .studio-scroll::-webkit-scrollbar-thumb {
+      background: color-mix(in srgb, var(--muted-foreground) 32%, transparent);
+      border-radius: 999px;
+    }
+    .studio-scroll::-webkit-scrollbar-thumb:hover {
+      background: color-mix(in srgb, var(--muted-foreground) 55%, transparent);
+    }
+
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--muted-foreground) 24%, transparent);
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--primary);
+      border: 2px solid var(--card);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      transition: transform 0.12s ease;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+    input[type="range"].studio-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: var(--primary);
+      border: 2px solid var(--card);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+
+    .stage-checker {
+      background-image:
+        linear-gradient(45deg, color-mix(in srgb, var(--muted-foreground) 12%, transparent) 25%, transparent 25%),
+        linear-gradient(-45deg, color-mix(in srgb, var(--muted-foreground) 12%, transparent) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--muted-foreground) 12%, transparent) 75%),
+        linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--muted-foreground) 12%, transparent) 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+    }
+    .stage-chroma { background: #00d13b; }
+    .stage-dark { background: #14171c; }
+    .stage-light { background: #f3f5f8; }
+
+    .layer-item-active {
+      background: color-mix(in srgb, var(--primary) 16%, transparent);
+      border-color: color-mix(in srgb, var(--primary) 50%, transparent);
+    }
+
+    @keyframes recPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
+    .rec-dot { animation: recPulse 1s ease-in-out infinite; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased overflow-hidden select-none">
+  <div id="app" class="h-screen flex flex-col min-w-0">
+    <!-- Top Studio Header -->
+    <header class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 z-20">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-7 h-7 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] flex items-center justify-center shrink-0">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon>
+            <line x1="12" y1="2" x2="12" y2="22"></line>
+            <line x1="3" y1="7" x2="21" y2="17"></line>
+            <line x1="21" y1="7" x2="3" y2="17"></line>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm font-semibold leading-tight truncate tracking-tight">PSD to Live2D Studio</h1>
+          <p id="model-subtitle" class="text-xs text-[var(--muted-foreground)] truncate">サンプルモデル「ミライ」読込中…</p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <input id="psd-file-input" type="file" accept=".psd,image/vnd.adobe.photoshop" class="hidden" />
+        <input id="rig-file-input" type="file" accept=".json,application/json" class="hidden" />
+
+        <button id="btn-open-psd" type="button"
+          class="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer flex items-center gap-1.5">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>PSDを開く</span>
+        </button>
+
+        <button id="btn-download-sample-psd" type="button" title="サンプルキャラクターを編集可能なPSDファイルとしてダウンロード"
+          class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer hidden sm:flex items-center gap-1.5">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>サンプルPSD保存</span>
+        </button>
+
+        <div class="relative">
+          <button id="btn-export-menu" type="button"
+            class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 transition cursor-pointer flex items-center gap-1.5">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 12h8"/><path d="M12 8v8"/></svg>
+            <span>書き出し</span>
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+
+          <div id="export-dropdown" class="hidden absolute right-0 mt-1.5 w-60 rounded-lg bg-[var(--card)] border border-[var(--border)] shadow-lg p-1.5 z-50 text-xs">
+            <button id="btn-export-png" type="button" class="w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span>透過PNGスナップショット</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.png</span>
+            </button>
+            <button id="btn-export-webm" type="button" class="w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span id="webm-menu-label">WebMアニメーション録画 (5秒)</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.webm</span>
+            </button>
+            <button id="btn-export-html" type="button" class="w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span>スタンドアロンHTML出力 (OBS対応)</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.html</span>
+            </button>
+            <div class="my-1 border-t border-[var(--border)]"></div>
+            <button id="btn-export-rig" type="button" class="w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span>リグ設定を保存</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.json</span>
+            </button>
+            <button id="btn-import-rig" type="button" class="w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span>リグ設定を読込</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.json</span>
+            </button>
+            <button id="btn-download-sample-psd-mobile" type="button" class="sm:hidden w-full text-left px-2.5 py-2 rounded hover:bg-[var(--secondary)] flex items-center justify-between cursor-pointer">
+              <span>サンプルPSDを保存</span>
+              <span class="text-[var(--muted-foreground)] font-mono">.psd</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Mobile Pane Switcher -->
+    <nav class="lg:hidden shrink-0 bg-[var(--card)] border-b border-[var(--border)] grid grid-cols-3 text-xs font-medium">
+      <button type="button" data-mobile-pane="stage" class="mobile-pane-btn py-2 border-b-2 border-[var(--primary)] text-[var(--foreground)] cursor-pointer">ステージ</button>
+      <button type="button" data-mobile-pane="layers" class="mobile-pane-btn py-2 border-b-2 border-transparent text-[var(--muted-foreground)] cursor-pointer">レイヤー・リグ</button>
+      <button type="button" data-mobile-pane="params" class="mobile-pane-btn py-2 border-b-2 border-transparent text-[var(--muted-foreground)] cursor-pointer">パラメータ</button>
+    </nav>
+
+    <!-- Main 3-Pane Studio Workspace -->
+    <main class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[276px_1fr_308px] overflow-hidden">
+      <!-- LEFT PANE: Layers & Part Rigging -->
+      <aside id="pane-layers" class="hidden lg:flex flex-col min-h-0 bg-[var(--sidebar)] border-r border-[var(--border)]">
+        <div class="p-2.5 border-b border-[var(--border)] space-y-2 shrink-0">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold tracking-tight">レイヤー構造 (<span id="layer-count">0</span>)</span>
+            <div class="flex items-center gap-1">
+              <button id="btn-autorig" type="button" title="レイヤー名と位置からLive2Dパーツを自動再判定"
+                class="px-2 py-1 rounded text-xs bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)] hover:opacity-90 cursor-pointer">
+                自動リグ
+              </button>
+              <button id="btn-load-sample" type="button" title="サンプルキャラクターに戻す"
+                class="px-2 py-1 rounded text-xs bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--border)] hover:text-[var(--foreground)] cursor-pointer">
+                サンプル
+              </button>
+            </div>
+          </div>
+          <input id="layer-search" type="text" placeholder="レイヤー名で絞り込み…"
+            class="w-full px-2.5 py-1.5 rounded-md text-xs bg-[var(--card)] border border-[var(--border)] text-[var(--foreground)] placeholder:text-[var(--placeholder)] focus:outline-none focus:border-[var(--primary)]" />
+        </div>
+
+        <!-- Layer List -->
+        <div id="layer-list" class="flex-1 min-h-0 overflow-y-auto studio-scroll p-2 space-y-1"></div>
+
+        <!-- Selected Layer Rigging Inspector -->
+        <section id="layer-inspector" class="shrink-0 border-t border-[var(--border)] bg-[var(--card)] p-3 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold truncate" id="insp-layer-name">レイヤー未選択</span>
+            <button id="btn-reset-layer" type="button" class="text-[var(--muted-foreground)] hover:text-[var(--foreground)] underline cursor-pointer shrink-0">初期化</button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <label class="space-y-1 col-span-2">
+              <span class="text-[var(--muted-foreground)] block">Live2D パーツ役割</span>
+              <select id="insp-role" class="w-full px-2 py-1.5 rounded bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-xs">
+                <option value="head">顔・輪郭 (Head)</option>
+                <option value="front_hair">前髪 (Front Hair + 揺れ)</option>
+                <option value="side_hair">横髪・サイド髪 (Side Hair + 揺れ)</option>
+                <option value="back_hair">後ろ髪 (Back Hair + 強揺れ)</option>
+                <option value="eye_l">左目・まつ毛 (Left Eye Blink)</option>
+                <option value="eye_r">右目・まつ毛 (Right Eye Blink)</option>
+                <option value="iris_l">左瞳・ハイライト (Left Iris)</option>
+                <option value="iris_r">右瞳・ハイライト (Right Iris)</option>
+                <option value="brow_l">左眉 (Left Brow)</option>
+                <option value="brow_r">右眉 (Right Brow)</option>
+                <option value="mouth">口 (Mouth Open/Smile)</option>
+                <option value="nose">鼻 (Nose Parallax)</option>
+                <option value="cheek">頬・チーク (Cheek)</option>
+                <option value="ear">耳 (Ear)</option>
+                <option value="body">体・首・服 (Body + 呼吸)</option>
+                <option value="accessory">アクセサリ・リボン (揺れ)</option>
+                <option value="other">その他 (固定/追従なし)</option>
+              </select>
+            </label>
+
+            <label class="space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[var(--muted-foreground)]">立体奥行き Z</span>
+                <span id="insp-depth-val" class="font-mono tabular-nums">0.00</span>
+              </div>
+              <input id="insp-depth" type="range" min="-1.5" max="1.5" step="0.05" value="0" class="studio-slider" />
+            </label>
+
+            <label class="space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[var(--muted-foreground)]">物理揺れ</span>
+                <span id="insp-phys-val" class="font-mono tabular-nums">0.00</span>
+              </div>
+              <input id="insp-phys" type="range" min="0" max="1.5" step="0.05" value="0" class="studio-slider" />
+            </label>
+
+            <label class="space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[var(--muted-foreground)]">メッシュ分割</span>
+                <span id="insp-grid-val" class="font-mono tabular-nums">6×6</span>
+              </div>
+              <input id="insp-grid" type="range" min="3" max="10" step="1" value="6" class="studio-slider" />
+            </label>
+
+            <label class="space-y-1">
+              <div class="flex justify-between">
+                <span class="text-[var(--muted-foreground)]">不透明度</span>
+                <span id="insp-opacity-val" class="font-mono tabular-nums">100%</span>
+              </div>
+              <input id="insp-opacity" type="range" min="0" max="1" step="0.01" value="1" class="studio-slider" />
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <!-- CENTER PANE: Live2D Interactive Stage -->
+      <section id="pane-stage" class="flex flex-col min-h-0 min-w-0 relative bg-[var(--content)]">
+        <!-- Stage Top Control Strip -->
+        <div class="shrink-0 bg-[var(--card)] border-b border-[var(--border)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button id="toggle-track" type="button" data-active="true"
+              class="stage-toggle px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer transition">
+              カーソル追従
+            </button>
+            <button id="toggle-blink" type="button" data-active="true"
+              class="stage-toggle px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium cursor-pointer transition">
+              自動まばたき
+            </button>
+            <button id="toggle-mesh" type="button" data-active="false"
+              class="stage-toggle px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium cursor-pointer transition">
+              メッシュ表示
+            </button>
+            <button id="toggle-pivot" type="button" data-active="false"
+              class="stage-toggle px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] font-medium cursor-pointer transition">
+              ピボット編集
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <select id="stage-bg-select" aria-label="背景切替"
+              class="px-2 py-1 rounded-md bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] text-xs cursor-pointer">
+              <option value="checker">透過グリッド</option>
+              <option value="dark">ダークスタジオ</option>
+              <option value="light">ライトスタジオ</option>
+              <option value="chroma">グリーン (OBS)</option>
+            </select>
+            <div class="flex items-center rounded-md border border-[var(--border)] overflow-hidden bg-[var(--background)]">
+              <button id="btn-zoom-out" type="button" class="px-2 py-1 hover:bg-[var(--secondary)] cursor-pointer">−</button>
+              <button id="btn-zoom-reset" type="button" class="px-2 py-1 font-mono tabular-nums hover:bg-[var(--secondary)] cursor-pointer">100%</button>
+              <button id="btn-zoom-in" type="button" class="px-2 py-1 hover:bg-[var(--secondary)] cursor-pointer">＋</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Viewport Canvas Stack -->
+        <div id="stage-viewport" class="flex-1 min-h-0 relative overflow-hidden stage-checker">
+          <canvas id="gl-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+          <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+
+          <!-- Top-left Status HUD -->
+          <div class="pointer-events-none absolute top-2.5 left-2.5 flex flex-wrap items-center gap-1.5 text-xs">
+            <div id="stage-stats" class="px-2.5 py-1 rounded-md bg-[var(--card)]/90 border border-[var(--border)] font-mono tabular-nums text-[var(--muted-foreground)] backdrop-blur-sm">
+              60 FPS · 0 tris
+            </div>
+            <div id="pivot-hint" class="hidden px-2.5 py-1 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">
+              ピボット編集モード: 十字ハンドルをドラッグして回転中心を変更
+            </div>
+            <div id="rec-badge" class="hidden px-2.5 py-1 rounded-md bg-[var(--error)] text-white font-medium flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-white rec-dot"></span>
+              <span id="rec-timer">録画中 0.0s</span>
+            </div>
+          </div>
+
+          <!-- Toast Notification -->
+          <div id="toast" class="pointer-events-none hidden absolute top-2.5 right-2.5 max-w-xs px-3 py-2 rounded-md bg-[var(--card)] border border-[var(--border)] shadow-lg text-xs text-[var(--foreground)] z-30"></div>
+
+          <!-- Drag & Drop PSD Overlay -->
+          <div id="drop-overlay" class="hidden absolute inset-0 bg-[var(--background)]/85 backdrop-blur-sm z-40 flex items-center justify-center p-6">
+            <div class="max-w-sm w-full rounded-xl border-2 border-dashed border-[var(--primary)] bg-[var(--card)] p-8 text-center space-y-2">
+              <div class="text-base font-semibold">PSDファイルをドロップして読み込み</div>
+              <p class="text-xs text-[var(--muted-foreground)]">Photoshop / CLIP STUDIO PAINT のレイヤー分けPSDに対応。日本語レイヤー名からLive2Dパーツを自動判定します。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Expressions & Motion Bar -->
+        <div class="shrink-0 bg-[var(--card)] border-t border-[var(--border)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap studio-scroll">
+            <span class="text-[var(--muted-foreground)] font-medium mr-0.5">表情:</span>
+            <button type="button" data-expr="default" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">通常</button>
+            <button type="button" data-expr="smile" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">笑顔</button>
+            <button type="button" data-expr="surprised" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">驚き</button>
+            <button type="button" data-expr="blush" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">照れ</button>
+            <button type="button" data-expr="wink" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">ウインク</button>
+            <button type="button" data-expr="sleepy" class="expr-btn px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">眠い</button>
+          </div>
+
+          <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap studio-scroll">
+            <span class="text-[var(--muted-foreground)] font-medium mr-0.5">モーション:</span>
+            <button type="button" data-motion="idle" class="motion-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--primary)] text-[var(--primary-foreground)] cursor-pointer">待機</button>
+            <button type="button" data-motion="nod" class="motion-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">うなずき</button>
+            <button type="button" data-motion="tilt" class="motion-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">首かしげ</button>
+            <button type="button" data-motion="happy" class="motion-btn px-2 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">喜び</button>
+            <button id="btn-lipsync" type="button" class="px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] cursor-pointer">
+              リップシンク: OFF
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: Parameters, Physics & PSD Guide -->
+      <aside id="pane-params" class="hidden lg:flex flex-col min-h-0 bg-[var(--sidebar)] border-l border-[var(--border)]">
+        <div class="shrink-0 grid grid-cols-3 border-b border-[var(--border)] bg-[var(--card)] text-xs font-medium">
+          <button type="button" data-right-tab="params" class="right-tab-btn py-2.5 border-b-2 border-[var(--primary)] text-[var(--foreground)] cursor-pointer">パラメータ</button>
+          <button type="button" data-right-tab="physics" class="right-tab-btn py-2.5 border-b-2 border-transparent text-[var(--muted-foreground)] cursor-pointer">物理演算</button>
+          <button type="button" data-right-tab="guide" class="right-tab-btn py-2.5 border-b-2 border-transparent text-[var(--muted-foreground)] cursor-pointer">PSDガイド</button>
+        </div>
+
+        <!-- Tab 1: Live2D Parameters -->
+        <div id="right-tab-params" class="flex-1 min-h-0 overflow-y-auto studio-scroll p-3 space-y-4 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="text-[var(--muted-foreground)]">Cubism標準パラメータ</span>
+            <button id="btn-reset-params" type="button" class="px-2 py-1 rounded bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--secondary)] cursor-pointer">リセット</button>
+          </div>
+
+          <div id="param-sliders-container" class="space-y-4"></div>
+        </div>
+
+        <!-- Tab 2: Physics Engine -->
+        <div id="right-tab-physics" class="hidden flex-1 min-h-0 overflow-y-auto studio-scroll p-3 space-y-4 text-xs">
+          <div class="flex items-center justify-between bg-[var(--card)] p-2.5 rounded-lg border border-[var(--border)]">
+            <div>
+              <div class="font-semibold">物理演算シミュレーション</div>
+              <div class="text-[var(--muted-foreground)]">髪・リボンの慣性揺れ (2段振り子)</div>
+            </div>
+            <label class="inline-flex items-center cursor-pointer">
+              <input id="phys-enabled" type="checkbox" checked class="accent-[var(--primary)] w-4 h-4 cursor-pointer" />
+            </label>
+          </div>
+
+          <!-- Real-time Swing Meters -->
+          <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] space-y-2.5">
+            <div class="font-semibold text-[var(--foreground)]">リアルタイム揺れモニター</div>
+            <div class="space-y-1">
+              <div class="flex justify-between text-[var(--muted-foreground)]">
+                <span>前髪・横髪 (ParamHairFront)</span>
+                <span id="meter-front-val" class="font-mono tabular-nums">0.00</span>
+              </div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden relative">
+                <div class="absolute left-1/2 top-0 bottom-0 w-px bg-[var(--border)]"></div>
+                <div id="meter-front-bar" class="absolute top-0 bottom-0 bg-[var(--primary)] rounded-full" style="left:50%;width:0%"></div>
+              </div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex justify-between text-[var(--muted-foreground)]">
+                <span>後ろ髪 (ParamHairBack)</span>
+                <span id="meter-back-val" class="font-mono tabular-nums">0.00</span>
+              </div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden relative">
+                <div class="absolute left-1/2 top-0 bottom-0 w-px bg-[var(--border)]"></div>
+                <div id="meter-back-bar" class="absolute top-0 bottom-0 bg-[var(--chart-2,var(--primary))] rounded-full" style="left:50%;width:0%"></div>
+              </div>
+            </div>
+            <div class="space-y-1">
+              <div class="flex justify-between text-[var(--muted-foreground)]">
+                <span>リボン・アクセサリ</span>
+                <span id="meter-acc-val" class="font-mono tabular-nums">0.00</span>
+              </div>
+              <div class="h-2 rounded-full bg-[var(--background)] overflow-hidden relative">
+                <div class="absolute left-1/2 top-0 bottom-0 w-px bg-[var(--border)]"></div>
+                <div id="meter-acc-bar" class="absolute top-0 bottom-0 bg-[var(--chart-3,var(--primary))] rounded-full" style="left:50%;width:0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Physics Tuning Controls -->
+          <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] space-y-3">
+            <div class="font-semibold">物理パラメータ調整</div>
+            <label class="block space-y-1">
+              <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">揺れの強さ (Gain)</span><span id="phys-gain-val" class="font-mono tabular-nums">1.00</span></div>
+              <input id="phys-gain" type="range" min="0" max="2.5" step="0.05" value="1.0" class="studio-slider" />
+            </label>
+            <label class="block space-y-1">
+              <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">バネ剛性 (Stiffness)</span><span id="phys-stiff-val" class="font-mono tabular-nums">26</span></div>
+              <input id="phys-stiff" type="range" min="8" max="60" step="1" value="26" class="studio-slider" />
+            </label>
+            <label class="block space-y-1">
+              <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">減衰 (Damping)</span><span id="phys-damp-val" class="font-mono tabular-nums">4.2</span></div>
+              <input id="phys-damp" type="range" min="1" max="12" step="0.2" value="4.2" class="studio-slider" />
+            </label>
+            <label class="block space-y-1">
+              <div class="flex justify-between"><span class="text-[var(--muted-foreground)]">そよ風 (Ambient Wind)</span><span id="phys-wind-val" class="font-mono tabular-nums">0.15</span></div>
+              <input id="phys-wind" type="range" min="0" max="1.2" step="0.05" value="0.15" class="studio-slider" />
+            </label>
+          </div>
+        </div>
+
+        <!-- Tab 3: PSD Preparation Guide -->
+        <div id="right-tab-guide" class="hidden flex-1 min-h-0 overflow-y-auto studio-scroll p-3 space-y-3 text-xs leading-relaxed">
+          <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold">対応PSD仕様</div>
+            <p class="text-[var(--muted-foreground)]">Photoshop / CLIP STUDIO PAINT / Procreate / Photopea などで書き出した標準PSD（RGB 8bit・非圧縮 / PackBits RLE・クリッピングマスク・フォルダ階層・日本語レイヤー名）をブラウザ内でそのまま解析します。ファイルは外部サーバーに送信されません。</p>
+          </div>
+
+          <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] space-y-2">
+            <div class="font-semibold">自動リグ対応レイヤー名</div>
+            <div class="space-y-1.5 text-[var(--muted-foreground)]">
+              <div class="flex justify-between gap-2"><span>前髪・アホ毛</span><code class="text-[var(--code-foreground)]">前髪 / bang / アホ毛</code></div>
+              <div class="flex justify-between gap-2"><span>横髪・サイド髪</span><code class="text-[var(--code-foreground)]">横髪 / サイド / もみあげ</code></div>
+              <div class="flex justify-between gap-2"><span>後ろ髪</span><code class="text-[var(--code-foreground)]">後ろ髪 / ツインテ / back</code></div>
+              <div class="flex justify-between gap-2"><span>目・まつ毛</span><code class="text-[var(--code-foreground)]">左目 / 右目 / eye_l / まつ毛</code></div>
+              <div class="flex justify-between gap-2"><span>瞳・ハイライト</span><code class="text-[var(--code-foreground)]">左瞳 / 右瞳 / 黒目 / iris</code></div>
+              <div class="flex justify-between gap-2"><span>眉</span><code class="text-[var(--code-foreground)]">左眉 / 右眉 / brow</code></div>
+              <div class="flex justify-between gap-2"><span>口</span><code class="text-[var(--code-foreground)]">口 / mouth / リップ</code></div>
+              <div class="flex justify-between gap-2"><span>顔・チーク</span><code class="text-[var(--code-foreground)]">顔 / 輪郭 / チーク / 耳</code></div>
+              <div class="flex justify-between gap-2"><span>体・衣装</span><code class="text-[var(--code-foreground)]">体 / 首 / 服 / リボン</code></div>
+            </div>
+          </div>
+
+          <div class="bg-[var(--card)] p-3 rounded-lg border border-[var(--border)] space-y-1.5">
+            <div class="font-semibold">きれいに動かすコツ</div>
+            <ul class="list-disc pl-4 space-y-1 text-[var(--muted-foreground)]">
+              <li>左右が指定されていない「目」「瞳」「眉」は、キャンバス中心より左/右の位置から自動判別します。</li>
+              <li>「ピボット編集」で髪や体の回転中心を調整すると自然な動きになります。</li>
+              <li>「スタンドアロンHTML出力」で生成したファイルは、そのままOBSブラウザソースとしても使えます。</li>
+            </ul>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <script>
+  (() => {
+    'use strict';
+
+    /* =========================================================================
+       1. REAL BINARY PSD PARSER (Zero External Dependencies)
+       Supports 8BPS v1, RGB/Grayscale, 8/16-bit, Raw/PackBits RLE/ZIP,
+       UTF-16BE Unicode Layer Names ('luni'), Folder Hierarchy ('lsct'/'lsdk'),
+       and Clipping Masks.
+       ========================================================================= */
+    const PSDParser = {
+      readStr(view, offset, len) {
+        let s = '';
+        for (let i = 0; i < len; i++) s += String.fromCharCode(view.getUint8(offset + i));
+        return s;
+      },
+
+      decodePackBits(bytes, start, byteCount, out, outOffset, maxBytes) {
+        let p = start;
+        const end = start + byteCount;
+        let o = outOffset;
+        const oEnd = outOffset + maxBytes;
+        while (p < end && o < oEnd) {
+          let n = bytes[p++];
+          if (n > 127) n -= 256;
+          if (n >= 0) {
+            const count = Math.min(n + 1, end - p, oEnd - o);
+            for (let i = 0; i < count; i++) out[o++] = bytes[p++];
+          } else if (n >= -127) {
+            if (p >= end) break;
+            const val = bytes[p++];
+            const count = Math.min(1 - n, oEnd - o);
+            for (let i = 0; i < count; i++) out[o++] = val;
+          }
+          // n === -128 is no-op
+        }
+      },
+
+      async inflateZip(slice) {
+        if (typeof DecompressionStream === 'undefined') {
+          throw new Error('ZIP圧縮PSDの展開にこのブラウザは対応していません（RLEまたは非圧縮PSDをご利用ください）');
+        }
+        const ds = new DecompressionStream('deflate');
+        const writer = ds.writable.getWriter();
+        writer.write(slice);
+        writer.close();
+        const buf = await new Response(ds.readable).arrayBuffer();
+        return new Uint8Array(buf);
+      },
+
+      async parse(arrayBuffer) {
+        const view = new DataView(arrayBuffer);
+        const bytes = new Uint8Array(arrayBuffer);
+        let pos = 0;
+
+        const sig = this.readStr(view, 0, 4);
+        if (sig !== '8BPS') throw new Error('有効なPSDファイルではありません (ヘッダ 8BPS 不一致)');
+        const version = view.getUint16(4, false);
+        if (version !== 1) throw new Error('PSB(大容量形式)は非対応です。標準PSD形式で保存してください。');
+
+        const channels = view.getUint16(12, false);
+        const docHeight = view.getUint32(14, false);
+        const docWidth = view.getUint32(18, false);
+        const depth = view.getUint16(22, false);
+        const colorMode = view.getUint16(24, false);
+        if (depth !== 8 && depth !== 16) {
+          throw new Error(`色深度 ${depth}bit は未対応です。8bitまたは16bit RGBで書き出してください。`);
+        }
+        if (colorMode !== 3 && colorMode !== 1) {
+          throw new Error('カラーモードは RGB または グレースケール に対応しています。');
+        }
+
+        pos = 26;
+        // Color Mode Data
+        const colorModeLen = view.getUint32(pos, false);
+        pos += 4 + colorModeLen;
+
+        // Image Resources
+        const resourcesLen = view.getUint32(pos, false);
+        pos += 4 + resourcesLen;
+
+        // Layer and Mask Information
+        const layerMaskLen = view.getUint32(pos, false);
+        pos += 4;
+        const layerMaskEnd = pos + layerMaskLen;
+
+        const rawLayers = [];
+
+        if (layerMaskLen > 0) {
+          const layerInfoLen = view.getUint32(pos, false);
+          pos += 4;
+          const layerInfoEnd = pos + layerInfoLen;
+
+          if (layerInfoLen > 0) {
+            let layerCount = view.getInt16(pos, false);
+            pos += 2;
+            layerCount = Math.abs(layerCount);
+
+            // 1) Read Layer Records
+            for (let i = 0; i < layerCount; i++) {
+              const top = view.getInt32(pos, false); pos += 4;
+              const left = view.getInt32(pos, false); pos += 4;
+              const bottom = view.getInt32(pos, false); pos += 4;
+              const right = view.getInt32(pos, false); pos += 4;
+              const numChannels = view.getUint16(pos, false); pos += 2;
+
+              const chInfo = [];
+              for (let c = 0; c < numChannels; c++) {
+                const id = view.getInt16(pos, false); pos += 2;
+                const length = view.getUint32(pos, false); pos += 4;
+                chInfo.push({ id, length });
+              }
+
+              const blendSig = this.readStr(view, pos, 4); pos += 4;
+              if (blendSig !== '8BIM') throw new Error(`レイヤー ${i} の構造解析に失敗しました`);
+              const blendMode = this.readStr(view, pos, 4); pos += 4;
+              const opacity = view.getUint8(pos++) / 255;
+              const clipping = view.getUint8(pos++);
+              const flags = view.getUint8(pos++);
+              const visible = (flags & 2) === 0;
+              pos += 1; // filler
+
+              const extraLen = view.getUint32(pos, false); pos += 4;
+              const extraEnd = pos + extraLen;
+
+              // Mask data
+              const maskLen = view.getUint32(pos, false);
+              pos += 4 + maskLen;
+              // Blending ranges
+              const rangesLen = view.getUint32(pos, false);
+              pos += 4 + rangesLen;
+
+              // Pascal layer name (padded to multiple of 4 bytes)
+              const nameLen = view.getUint8(pos);
+              let name = '';
+              for (let k = 0; k < nameLen; k++) {
+                name += String.fromCharCode(view.getUint8(pos + 1 + k));
+              }
+              const paddedNameBytes = Math.ceil((nameLen + 1) / 4) * 4;
+              pos += paddedNameBytes;
+
+              // Additional Layer Information blocks ('luni', 'lsct', 'lsdk', etc.)
+              let sectionType = 0; // 0=normal, 1/2=folder header, 3=folder end divider
+              while (pos + 12 <= extraEnd) {
+                const bSig = this.readStr(view, pos, 4);
+                if (bSig !== '8BIM' && bSig !== '8B64') break;
+                const key = this.readStr(view, pos + 4, 4);
+                const bLen = view.getUint32(pos + 8, false);
+                pos += 12;
+                const bStart = pos;
+
+                if (key === 'luni' && bLen >= 4) {
+                  const charCount = view.getUint32(bStart, false);
+                  let uName = '';
+                  for (let u = 0; u < charCount && bStart + 4 + u * 2 + 1 < extraEnd; u++) {
+                    const code = view.getUint16(bStart + 4 + u * 2, false);
+                    if (code !== 0) uName += String.fromCharCode(code);
+                  }
+                  if (uName.trim().length > 0) name = uName;
+                } else if ((key === 'lsct' || key === 'lsdk') && bLen >= 4) {
+                  sectionType = view.getUint32(bStart, false);
+                }
+
+                pos = bStart + bLen;
+                // Align if odd and next signature isn't right here
+                if (bLen % 2 === 1 && pos < extraEnd) {
+                  const peek = pos + 4 <= extraEnd ? this.readStr(view, pos, 4) : '';
+                  if (peek !== '8BIM' && peek !== '8B64') pos += 1;
+                }
+              }
+
+              pos = extraEnd;
+              rawLayers.push({
+                name: name || `Layer ${i + 1}`,
+                top, left, bottom, right,
+                width: Math.max(0, right - left),
+                height: Math.max(0, bottom - top),
+                chInfo,
+                blendMode,
+                opacity,
+                clipping,
+                visible,
+                sectionType
+              });
+            }
+
+            // 2) Read Channel Image Data for each layer
+            const bytesPerSample = depth === 16 ? 2 : 1;
+            for (const layer of rawLayers) {
+              const w = layer.width;
+              const h = layer.height;
+              const pixelCount = w * h;
+              const channelBuffers = {};
+
+              for (const ch of layer.chInfo) {
+                const chStart = pos;
+                const chEnd = pos + ch.length;
+                if (ch.length < 2 || pixelCount === 0 || (ch.id !== 0 && ch.id !== 1 && ch.id !== 2 && ch.id !== -1)) {
+                  pos = chEnd;
+                  continue;
+                }
+
+                const compression = view.getUint16(pos, false);
+                pos += 2;
+                const rawByteCount = pixelCount * bytesPerSample;
+                let decoded = new Uint8Array(rawByteCount);
+
+                if (compression === 0) {
+                  const copyLen = Math.min(rawByteCount, chEnd - pos);
+                  decoded.set(bytes.subarray(pos, pos + copyLen));
+                } else if (compression === 1) {
+                  const rowCounts = new Uint16Array(h);
+                  for (let y = 0; y < h; y++) {
+                    rowCounts[y] = view.getUint16(pos, false);
+                    pos += 2;
+                  }
+                  const rowBytes = w * bytesPerSample;
+                  for (let y = 0; y < h; y++) {
+                    const rc = rowCounts[y];
+                    this.decodePackBits(bytes, pos, rc, decoded, y * rowBytes, rowBytes);
+                    pos += rc;
+                  }
+                } else if (compression === 2 || compression === 3) {
+                  const inflated = await this.inflateZip(bytes.subarray(pos, chEnd));
+                  decoded.set(inflated.subarray(0, rawByteCount));
+                  if (compression === 3) {
+                    const rowBytes = w * bytesPerSample;
+                    for (let y = 0; y < h; y++) {
+                      const base = y * rowBytes;
+                      for (let x = bytesPerSample; x < rowBytes; x++) {
+                        decoded[base + x] = (decoded[base + x] + decoded[base + x - bytesPerSample]) & 0xff;
+                      }
+                    }
+                  }
+                }
+
+                // Convert 16-bit big-endian to 8-bit if needed
+                if (bytesPerSample === 2) {
+                  const down = new Uint8Array(pixelCount);
+                  for (let k = 0; k < pixelCount; k++) down[k] = decoded[k * 2];
+                  decoded = down;
+                }
+
+                channelBuffers[ch.id] = decoded;
+                pos = chEnd;
+              }
+
+              if (pixelCount > 0 && (channelBuffers[0] || channelBuffers[-1])) {
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                const imgData = ctx.createImageData(w, h);
+                const dst = imgData.data;
+                const chR = channelBuffers[0];
+                const chG = colorMode === 1 ? channelBuffers[0] : channelBuffers[1];
+                const chB = colorMode === 1 ? channelBuffers[0] : channelBuffers[2];
+                const chA = channelBuffers[-1];
+
+                for (let k = 0; k < pixelCount; k++) {
+                  const di = k * 4;
+                  dst[di] = chR ? chR[k] : 0;
+                  dst[di + 1] = chG ? chG[k] : 0;
+                  dst[di + 2] = chB ? chB[k] : 0;
+                  dst[di + 3] = chA ? chA[k] : 255;
+                }
+                ctx.putImageData(imgData, 0, 0);
+                layer.canvas = canvas;
+              }
+            }
+          }
+          pos = Math.max(pos, layerInfoEnd);
+        }
+
+        // Reconstruct folder path context (PSD layers are bottom-to-top: type 3 opens group going up, type 1/2 closes group)
+        const folderStack = [];
+        // First pass top-to-bottom to associate folder names & visibility
+        for (let i = rawLayers.length - 1; i >= 0; i--) {
+          const l = rawLayers[i];
+          if (l.sectionType === 1 || l.sectionType === 2) {
+            folderStack.push({ name: l.name, visible: l.visible });
+          } else if (l.sectionType === 3) {
+            folderStack.pop();
+          } else {
+            l.groupPath = folderStack.map(f => f.name).join('/');
+            if (folderStack.some(f => !f.visible)) l.visible = false;
+          }
+        }
+
+        // Filter to image-bearing layers and apply PSD clipping masks cleanly
+        const imageLayers = [];
+        let lastBaseLayer = null;
+
+        for (const l of rawLayers) {
+          if (l.sectionType === 1 || l.sectionType === 2 || l.sectionType === 3) continue;
+          if (!l.canvas || l.width === 0 || l.height === 0) continue;
+
+          if (l.clipping === 1 && lastBaseLayer && lastBaseLayer.canvas) {
+            // Pre-clip alpha against the base layer so it stays toggleable yet stays strictly inside base silhouette
+            const clippedCanvas = document.createElement('canvas');
+            clippedCanvas.width = l.width;
+            clippedCanvas.height = l.height;
+            const cctx = clippedCanvas.getContext('2d');
+            cctx.drawImage(l.canvas, 0, 0);
+            cctx.globalCompositeOperation = 'destination-in';
+            cctx.drawImage(lastBaseLayer.canvas, lastBaseLayer.left - l.left, lastBaseLayer.top - l.top);
+            l.canvas = clippedCanvas;
+            l.clippedTo = lastBaseLayer;
+          } else {
+            lastBaseLayer = l;
+          }
+
+          imageLayers.push(l);
+        }
+
+        // Fallback: if flattened PSD (0 layers), read merged image data section at layerMaskEnd
+        if (imageLayers.length === 0 && layerMaskEnd < arrayBuffer.byteLength - 2) {
+          const mergedCanvas = this.readMergedImage(view, bytes, layerMaskEnd, docWidth, docHeight, channels, depth, colorMode);
+          if (mergedCanvas) {
+            imageLayers.push({
+              name: '統合レイヤー (顔)',
+              groupPath: '',
+              left: 0, top: 0, right: docWidth, bottom: docHeight,
+              width: docWidth, height: docHeight,
+              blendMode: 'norm',
+              opacity: 1,
+              clipping: 0,
+              visible: true,
+              canvas: mergedCanvas
+            });
+          }
+        }
+
+        if (imageLayers.length === 0) {
+          throw new Error('描画可能なレイヤーが見つかりませんでした。');
+        }
+
+        return { width: docWidth, height: docHeight, layers: imageLayers };
+      },
+
+      readMergedImage(view, bytes, start, w, h, channels, depth, colorMode) {
+        let pos = start;
+        const compression = view.getUint16(pos, false);
+        pos += 2;
+        if (compression !== 0 && compression !== 1) return null;
+        const bytesPerSample = depth === 16 ? 2 : 1;
+        const pixelCount = w * h;
+        const chBuffers = [];
+
+        if (compression === 0) {
+          for (let c = 0; c < Math.min(channels, 4); c++) {
+            const buf = new Uint8Array(pixelCount);
+            for (let k = 0; k < pixelCount; k++) {
+              buf[k] = bytes[pos + k * bytesPerSample];
+            }
+            pos += pixelCount * bytesPerSample;
+            chBuffers.push(buf);
+          }
+        } else {
+          const rowCounts = new Uint16Array(channels * h);
+          for (let i = 0; i < channels * h; i++) {
+            rowCounts[i] = view.getUint16(pos, false);
+            pos += 2;
+          }
+          const rowBytes = w * bytesPerSample;
+          for (let c = 0; c < channels; c++) {
+            const raw = new Uint8Array(pixelCount * bytesPerSample);
+            for (let y = 0; y < h; y++) {
+              const rc = rowCounts[c * h + y];
+              this.decodePackBits(bytes, pos, rc, raw, y * rowBytes, rowBytes);
+              pos += rc;
+            }
+            if (c < 4) {
+              if (bytesPerSample === 2) {
+                const down = new Uint8Array(pixelCount);
+                for (let k = 0; k < pixelCount; k++) down[k] = raw[k * 2];
+                chBuffers.push(down);
+              } else {
+                chBuffers.push(raw);
+              }
+            }
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        const img = ctx.createImageData(w, h);
+        const dst = img.data;
+        const r = chBuffers[0];
+        const g = colorMode === 1 ? chBuffers[0] : (chBuffers[1] || r);
+        const b = colorMode === 1 ? chBuffers[0] : (chBuffers[2] || r);
+        const a = colorMode === 1 ? chBuffers[1] : chBuffers[3];
+        for (let k = 0; k < pixelCount; k++) {
+          const di = k * 4;
+          dst[di] = r ? r[k] : 0;
+          dst[di + 1] = g ? g[k] : 0;
+          dst[di + 2] = b ? b[k] : 0;
+          dst[di + 3] = a ? a[k] : 255;
+        }
+        ctx.putImageData(img, 0, 0);
+        return canvas;
+      }
+    };
+
+    /* =========================================================================
+       2. BINARY PSD WRITER (Exports a Real, Editable .psd File!)
+       ========================================================================= */
+    const PSDWriter = {
+      write(docWidth, docHeight, layers) {
+        const chunks = [];
+        const pushU8 = (arr) => chunks.push(arr instanceof Uint8Array ? arr : new Uint8Array(arr));
+        const u16 = (v) => new Uint8Array([(v >> 8) & 0xff, v & 0xff]);
+        const i16 = (v) => u16(v & 0xffff);
+        const u32 = (v) => new Uint8Array([(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]);
+        const i32 = (v) => u32(v | 0);
+        const ascii = (s) => Uint8Array.from([...s].map(c => c.charCodeAt(0) & 0x7f));
+
+        const concat = (arrs) => {
+          let total = 0;
+          for (const a of arrs) total += a.length;
+          const out = new Uint8Array(total);
+          let off = 0;
+          for (const a of arrs) { out.set(a, off); off += a.length; }
+          return out;
+        };
+
+        // 1. Header (26 bytes)
+        pushU8(ascii('8BPS'));
+        pushU8(u16(1)); // PSD version 1
+        pushU8(new Uint8Array(6)); // reserved
+        pushU8(u16(4)); // RGBA channels
+        pushU8(u32(docHeight));
+        pushU8(u32(docWidth));
+        pushU8(u16(8)); // 8-bit
+        pushU8(u16(3)); // RGB
+
+        // 2. Color Mode Data (empty)
+        pushU8(u32(0));
+        // 3. Image Resources (empty)
+        pushU8(u32(0));
+
+        // 4. Layer and Mask Info
+        const layerRecordParts = [];
+        const channelDataParts = [];
+        layerRecordParts.push(i16(layers.length));
+
+        for (const layer of layers) {
+          const w = layer.width;
+          const h = layer.height;
+          const ctx = layer.canvas.getContext('2d');
+          const img = ctx.getImageData(0, 0, w, h).data;
+          const pxCount = w * h;
+          const chR = new Uint8Array(pxCount);
+          const chG = new Uint8Array(pxCount);
+          const chB = new Uint8Array(pxCount);
+          const chA = new Uint8Array(pxCount);
+          for (let i = 0; i < pxCount; i++) {
+            const p = i * 4;
+            chR[i] = img[p];
+            chG[i] = img[p + 1];
+            chB[i] = img[p + 2];
+            chA[i] = img[p + 3];
+          }
+
+          const chList = [
+            { id: -1, data: chA },
+            { id: 0, data: chR },
+            { id: 1, data: chG },
+            { id: 2, data: chB }
+          ];
+
+          layerRecordParts.push(i32(layer.top));
+          layerRecordParts.push(i32(layer.left));
+          layerRecordParts.push(i32(layer.top + h));
+          layerRecordParts.push(i32(layer.left + w));
+          layerRecordParts.push(u16(4));
+          for (const c of chList) {
+            layerRecordParts.push(i16(c.id));
+            layerRecordParts.push(u32(2 + c.data.length)); // 2-byte compression + raw data
+          }
+
+          layerRecordParts.push(ascii('8BIM'));
+          layerRecordParts.push(ascii((layer.blendMode || 'norm').padEnd(4, ' ').slice(0, 4)));
+          layerRecordParts.push(new Uint8Array([Math.round((layer.opacity ?? 1) * 255)]));
+          layerRecordParts.push(new Uint8Array([0])); // clipping
+          layerRecordParts.push(new Uint8Array([layer.visible === false ? 2 : 0])); // flags
+          layerRecordParts.push(new Uint8Array([0])); // filler
+
+          // Extra data: mask(4) + ranges(4) + pascal name + 'luni' unicode name
+          const asciiName = layer.name.replace(/[^\x20-\x7e]/g, '_').slice(0, 31) || 'Layer';
+          const pascalTotal = Math.ceil((asciiName.length + 1) / 4) * 4;
+          const pascalBuf = new Uint8Array(pascalTotal);
+          pascalBuf[0] = asciiName.length;
+          for (let i = 0; i < asciiName.length; i++) pascalBuf[i + 1] = asciiName.charCodeAt(i);
+
+          // 'luni' UTF-16BE block (4-byte aligned)
+          const uLen = layer.name.length;
+          const luniDataLen = 4 + uLen * 2 + (uLen % 2 === 1 ? 2 : 0);
+          const luniData = new Uint8Array(luniDataLen);
+          luniData.set(u32(uLen), 0);
+          for (let i = 0; i < uLen; i++) {
+            const code = layer.name.charCodeAt(i);
+            luniData[4 + i * 2] = (code >> 8) & 0xff;
+            luniData[4 + i * 2 + 1] = code & 0xff;
+          }
+          const luniBlock = concat([ascii('8BIM'), ascii('luni'), u32(luniDataLen), luniData]);
+
+          const extraData = concat([u32(0), u32(0), pascalBuf, luniBlock]);
+          layerRecordParts.push(u32(extraData.length));
+          layerRecordParts.push(extraData);
+
+          for (const c of chList) {
+            channelDataParts.push(u16(0)); // uncompressed
+            channelDataParts.push(c.data);
+          }
+        }
+
+        let layerInfoBuf = concat([...layerRecordParts, ...channelDataParts]);
+        if (layerInfoBuf.length % 2 === 1) layerInfoBuf = concat([layerInfoBuf, new Uint8Array(1)]);
+        const layerSection = concat([u32(layerInfoBuf.length), layerInfoBuf, u32(0)]);
+        pushU8(u32(layerSection.length));
+        pushU8(layerSection);
+
+        // 5. Composite Merged Image Data (uncompressed RGBA)
+        const merged = document.createElement('canvas');
+        merged.width = docWidth;
+        merged.height = docHeight;
+        const mctx = merged.getContext('2d');
+        for (const l of layers) {
+          if (l.visible === false) continue;
+          mctx.globalAlpha = l.opacity ?? 1;
+          mctx.drawImage(l.canvas, l.left, l.top);
+        }
+        const mData = mctx.getImageData(0, 0, docWidth, docHeight).data;
+        const mPx = docWidth * docHeight;
+        const mR = new Uint8Array(mPx), mG = new Uint8Array(mPx), mB = new Uint8Array(mPx), mA = new Uint8Array(mPx);
+        for (let i = 0; i < mPx; i++) {
+          const p = i * 4;
+          mR[i] = mData[p]; mG[i] = mData[p + 1]; mB[i] = mData[p + 2]; mA[i] = mData[p + 3];
+        }
+        pushU8(u16(0));
+        pushU8(mR); pushU8(mG); pushU8(mB); pushU8(mA);
+
+        return concat(chunks).buffer;
+      }
+    };
+
+    /* =========================================================================
+       3. AUTO-RIGGER (Japanese + English Semantic Part Detection & Pivot Setup)
+       ========================================================================= */
+    const ROLE_DEFAULTS = {
+      head:      { label: '顔',     depthZ: 0.20, physics: 0.00, grid: 6, pivotMode: 'center' },
+      front_hair:{ label: '前髪',   depthZ: 0.65, physics: 0.72, grid: 7, pivotMode: 'top' },
+      side_hair: { label: '横髪',   depthZ: 0.48, physics: 0.90, grid: 7, pivotMode: 'top' },
+      back_hair: { label: '後ろ髪', depthZ: -0.65,physics: 1.15, grid: 7, pivotMode: 'top' },
+      eye_l:     { label: '左目',   depthZ: 0.45, physics: 0.00, grid: 6, pivotMode: 'center' },
+      eye_r:     { label: '右目',   depthZ: 0.45, physics: 0.00, grid: 6, pivotMode: 'center' },
+      iris_l:    { label: '左瞳',   depthZ: 0.48, physics: 0.00, grid: 5, pivotMode: 'center' },
+      iris_r:    { label: '右瞳',   depthZ: 0.48, physics: 0.00, grid: 5, pivotMode: 'center' },
+      brow_l:    { label: '左眉',   depthZ: 0.50, physics: 0.00, grid: 5, pivotMode: 'center' },
+      brow_r:    { label: '右眉',   depthZ: 0.50, physics: 0.00, grid: 5, pivotMode: 'center' },
+      mouth:     { label: '口',     depthZ: 0.44, physics: 0.00, grid: 6, pivotMode: 'center' },
+      nose:      { label: '鼻',     depthZ: 0.58, physics: 0.00, grid: 4, pivotMode: 'center' },
+      cheek:     { label: '頬',     depthZ: 0.34, physics: 0.00, grid: 4, pivotMode: 'center' },
+      ear:       { label: '耳',     depthZ: -0.25,physics: 0.00, grid: 4, pivotMode: 'center' },
+      body:      { label: '体・服', depthZ: -0.15,physics: 0.00, grid: 6, pivotMode: 'bottom' },
+      accessory: { label: 'アクセ', depthZ: 0.25, physics: 0.85, grid: 5, pivotMode: 'top' },
+      other:     { label: 'その他', depthZ: 0.00, physics: 0.00, grid: 5, pivotMode: 'center' }
+    };
+
+    const AutoRigger = {
+      detectSide(name, centerX, docCenterX) {
+        const lower = name.toLowerCase();
+        // Character's Left is Viewer's Right in Live2D, or explicit L/R in filename
+        if (/(左|left|_l\b|\bl_|\(l\)|（左）)/.test(lower)) return 'l';
+        if (/(右|right|_r\b|\br_|\(r\)|（右）)/.test(lower)) return 'r';
+        // Fallback: viewer's right = character left (Live2D convention)
+        return centerX >= docCenterX ? 'l' : 'r';
+      },
+
+      classifyLayer(layer, docWidth, docHeight) {
+        const full = `${layer.groupPath || ''} ${layer.name || ''}`.toLowerCase();
+        const cx = layer.left + layer.width * 0.5;
+        const docCx = docWidth * 0.5;
+        const side = this.detectSide(full, cx, docCx);
+
+        // Inherit base layer role if clipped shading layer
+        if (layer.clippedTo && layer.clippedTo._assignedRole && !/(チーク|頬|blush|cheek|影)/.test(full)) {
+          return layer.clippedTo._assignedRole;
+        }
+
+        if (/(アホ毛|ahoge|前髪|bang|front.?hair|hair.?front)/.test(full)) return 'front_hair';
+        if (/(横髪|サイド髪|もみあげ|side.?hair|hair.?side)/.test(full)) return 'side_hair';
+        if (/(後ろ髪|後髪|うしろ髪|ツインテ|ポニテ|back.?hair|hair.?back|long.?hair)/.test(full)) return 'back_hair';
+        if (/(髪|hair)/.test(full)) {
+          return (layer.top + layer.height * 0.5 > docHeight * 0.45) ? 'back_hair' : 'front_hair';
+        }
+        if (/(眉|まゆ|eyebrow|brow)/.test(full)) return side === 'l' ? 'brow_l' : 'brow_r';
+        if (/(瞳|黒目|目玉|ハイライト|iris|pupil|eye.?ball|highlight)/.test(full)) return side === 'l' ? 'iris_l' : 'iris_r';
+        if (/(白目|まぶた|まつ毛|まつげ|目|eye|lash|lid)/.test(full)) return side === 'l' ? 'eye_l' : 'eye_r';
+        if (/(口|くち|mouth|lip|舌|歯)/.test(full)) return 'mouth';
+        if (/(鼻|はな|nose)/.test(full)) return 'nose';
+        if (/(頬|ほほ|チーク|赤面|blush|cheek)/.test(full)) return 'cheek';
+        if (/(耳|みみ|ear)/.test(full)) return 'ear';
+        if (/(リボン|ribbon|アクセ|accessory|ネクタイ|tie|ピアス|イヤリング|飾|ブローチ)/.test(full)) return 'accessory';
+        if (/(体|胴|首|服|衣装|肩|腕|手|body|neck|cloth|shirt|dress|jacket|collar)/.test(full)) return 'body';
+        if (/(顔|輪郭|頭|肌|face|head|skin)/.test(full)) return 'head';
+
+        // Spatial heuristic fallback for unnamed layers
+        const cy = (layer.top + layer.height * 0.5) / docHeight;
+        if (cy > 0.68) return 'body';
+        return 'head';
+      },
+
+      computeDefaultPivot(layer, role) {
+        if (/(アホ毛|ahoge|ケモ耳|猫耳|うさ耳)/.test((layer.name || '').toLowerCase())) {
+          return { x: 0.35, y: 0.94 };
+        }
+        const def = ROLE_DEFAULTS[role] || ROLE_DEFAULTS.other;
+        if (def.pivotMode === 'top') return { x: 0.5, y: 0.10 };
+        if (def.pivotMode === 'bottom') return { x: 0.5, y: 0.92 };
+        return { x: 0.5, y: 0.5 };
+      },
+
+      rigAll(layers, docWidth, docHeight) {
+        // Detect head anchor center (from 'head' layer or document center)
+        const headLayer = layers.find(l => this.classifyLayer(l, docWidth, docHeight) === 'head');
+        const headCenter = headLayer
+          ? { x: headLayer.left + headLayer.width * 0.5, y: headLayer.top + headLayer.height * 0.5 }
+          : { x: docWidth * 0.5, y: docHeight * 0.42 };
+
+        return layers.map((raw, idx) => {
+          const role = this.classifyLayer(raw, docWidth, docHeight);
+          raw._assignedRole = role;
+          const def = ROLE_DEFAULTS[role] || ROLE_DEFAULTS.other;
+          const pivot = this.computeDefaultPivot(raw, role);
+
+          // Create compact thumbnail for UI list
+          const thumbCanvas = document.createElement('canvas');
+          thumbCanvas.width = 40;
+          thumbCanvas.height = 40;
+          const tctx = thumbCanvas.getContext('2d');
+          const scale = Math.min(36 / Math.max(1, raw.width), 36 / Math.max(1, raw.height));
+          const dw = raw.width * scale;
+          const dh = raw.height * scale;
+          tctx.drawImage(raw.canvas, (40 - dw) / 2, (40 - dh) / 2, dw, dh);
+
+          return {
+            id: `layer_${idx}`,
+            name: raw.name,
+            groupPath: raw.groupPath || '',
+            left: raw.left,
+            top: raw.top,
+            width: raw.width,
+            height: raw.height,
+            blendMode: raw.blendMode || 'norm',
+            opacity: raw.opacity ?? 1,
+            visible: raw.visible !== false,
+            canvas: raw.canvas,
+            thumbUrl: thumbCanvas.toDataURL('image/png'),
+            role,
+            depthZ: def.depthZ,
+            physics: def.physics,
+            grid: def.grid,
+            pivotX: pivot.x,
+            pivotY: pivot.y,
+            headCenter,
+            glTexture: null
+          };
+        });
+      }
+    };
+
+    /* =========================================================================
+       4. BUILT-IN HIGH-CRAFT SAMPLE CHARACTER ("ミライ / Mirai", 16 Layers)
+       ========================================================================= */
+    const SampleCharacterBuilder = {
+      makeLayer(docW, docH, name, drawFn, extra = {}) {
+        const full = document.createElement('canvas');
+        full.width = docW;
+        full.height = docH;
+        const ctx = full.getContext('2d');
+        drawFn(ctx, docW, docH);
+
+        // Trim tight bounding box like a real PSD layer
+        const img = ctx.getImageData(0, 0, docW, docH);
+        const d = img.data;
+        let minX = docW, minY = docH, maxX = -1, maxY = -1;
+        for (let y = 0; y < docH; y++) {
+          for (let x = 0; x < docW; x++) {
+            if (d[(y * docW + x) * 4 + 3] > 2) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        const pad = 6;
+        minX = Math.max(0, minX - pad);
+        minY = Math.max(0, minY - pad);
+        maxX = Math.min(docW - 1, maxX + pad);
+        maxY = Math.min(docH - 1, maxY + pad);
+        const w = Math.max(4, maxX - minX + 1);
+        const h = Math.max(4, maxY - minY + 1);
+
+        const cropped = document.createElement('canvas');
+        cropped.width = w;
+        cropped.height = h;
+        cropped.getContext('2d').drawImage(full, minX, minY, w, h, 0, 0, w, h);
+
+        return {
+          name,
+          groupPath: extra.groupPath || '',
+          left: minX,
+          top: minY,
+          right: minX + w,
+          bottom: minY + h,
+          width: w,
+          height: h,
+          blendMode: extra.blendMode || 'norm',
+          opacity: extra.opacity ?? 1,
+          visible: true,
+          canvas: cropped
+        };
+      },
+
+      build() {
+        const W = 768, H = 768;
+        const cx = 384;
+        const lineCol = '#3b2c35';
+        const hairBase = '#34495e';
+        const hairDark = '#233244';
+        const hairLight = '#547391';
+        const skinBase = '#ffece1';
+        const skinShade = '#f6cfc0';
+        const layers = [];
+
+        // 1. 後ろ髪 (Back Hair)
+        layers.push(this.makeLayer(W, H, '後ろ髪', (ctx) => {
+          const g = ctx.createLinearGradient(cx, 130, cx, 700);
+          g.addColorStop(0, hairDark);
+          g.addColorStop(0.55, hairBase);
+          g.addColorStop(1, '#4b6c88');
+          ctx.fillStyle = g;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(cx - 172, 260);
+          ctx.bezierCurveTo(cx - 215, 420, cx - 235, 575, cx - 185, 675);
+          ctx.quadraticCurveTo(cx - 125, 635, cx - 102, 688);
+          ctx.quadraticCurveTo(cx, 660, cx + 102, 688);
+          ctx.quadraticCurveTo(cx + 125, 635, cx + 185, 675);
+          ctx.bezierCurveTo(cx + 235, 575, cx + 215, 420, cx + 172, 260);
+          ctx.bezierCurveTo(cx + 152, 118, cx - 152, 118, cx - 172, 260);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Inner shadow behind neck
+          ctx.fillStyle = 'rgba(20, 28, 42, 0.42)';
+          ctx.beginPath();
+          ctx.ellipse(cx, 490, 128, 120, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }));
+
+        // 2. 体・服 (Body & Outfit)
+        layers.push(this.makeLayer(W, H, '体・衣装', (ctx) => {
+          // Shoulders & blazer
+          const jacket = ctx.createLinearGradient(cx, 480, cx, 750);
+          jacket.addColorStop(0, '#2a3747');
+          jacket.addColorStop(1, '#1d2633');
+          ctx.fillStyle = jacket;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.moveTo(cx - 64, 515);
+          ctx.bezierCurveTo(cx - 148, 535, cx - 196, 610, cx - 208, 752);
+          ctx.lineTo(cx + 208, 752);
+          ctx.bezierCurveTo(cx + 196, 610, cx + 148, 535, cx + 64, 515);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // White shirt V-collar
+          ctx.fillStyle = '#fafbfd';
+          ctx.beginPath();
+          ctx.moveTo(cx - 68, 512);
+          ctx.lineTo(cx, 635);
+          ctx.lineTo(cx + 68, 512);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Sailor/blazer lapels
+          ctx.fillStyle = '#3a4c63';
+          ctx.beginPath();
+          ctx.moveTo(cx - 68, 512);
+          ctx.lineTo(cx - 115, 560);
+          ctx.lineTo(cx - 72, 608);
+          ctx.lineTo(cx - 14, 628);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(cx + 68, 512);
+          ctx.lineTo(cx + 115, 560);
+          ctx.lineTo(cx + 72, 608);
+          ctx.lineTo(cx + 14, 628);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Neck
+          const ng = ctx.createLinearGradient(cx, 445, cx, 545);
+          ng.addColorStop(0, skinShade);
+          ng.addColorStop(0.55, skinBase);
+          ng.addColorStop(1, skinBase);
+          ctx.fillStyle = ng;
+          ctx.beginPath();
+          ctx.moveTo(cx - 34, 445);
+          ctx.lineTo(cx - 38, 526);
+          ctx.quadraticCurveTo(cx, 558, cx + 38, 526);
+          ctx.lineTo(cx + 34, 445);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }));
+
+        // 3. 襟リボン (Ribbon Accessory)
+        layers.push(this.makeLayer(W, H, 'リボン', (ctx) => {
+          const rg = ctx.createLinearGradient(cx, 540, cx, 675);
+          rg.addColorStop(0, '#e05a6d');
+          rg.addColorStop(1, '#b83c52');
+          ctx.fillStyle = rg;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.5;
+
+          // Tails
+          ctx.beginPath();
+          ctx.moveTo(cx - 8, 578);
+          ctx.lineTo(cx - 56, 668);
+          ctx.lineTo(cx - 22, 656);
+          ctx.lineTo(cx - 4, 588);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(cx + 8, 578);
+          ctx.lineTo(cx + 56, 668);
+          ctx.lineTo(cx + 22, 656);
+          ctx.lineTo(cx + 4, 588);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+
+          // Loops
+          ctx.beginPath();
+          ctx.moveTo(cx, 572);
+          ctx.bezierCurveTo(cx - 64, 535, cx - 72, 610, cx - 6, 584);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(cx, 572);
+          ctx.bezierCurveTo(cx + 64, 535, cx + 72, 610, cx + 6, 584);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+
+          // Knot
+          ctx.fillStyle = '#eb6b7d';
+          ctx.beginPath();
+          ctx.roundRect(cx - 13, 561, 26, 24, 7);
+          ctx.fill(); ctx.stroke();
+        }));
+
+        // 4. 耳 (Ears)
+        layers.push(this.makeLayer(W, H, '耳', (ctx) => {
+          ctx.fillStyle = skinBase;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.5;
+          for (const dir of [-1, 1]) {
+            ctx.beginPath();
+            ctx.ellipse(cx + dir * 136, 362, 22, 34, dir * 0.2, 0, Math.PI * 2);
+            ctx.fill(); ctx.stroke();
+            ctx.strokeStyle = '#d9a494';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(cx + dir * 134, 364, 10, dir > 0 ? -0.9 : 2.1, dir > 0 ? 1.1 : 4.2);
+            ctx.stroke();
+            ctx.strokeStyle = lineCol;
+            ctx.lineWidth = 3.5;
+          }
+        }));
+
+        // 5. 顔ベース (Face Contour)
+        layers.push(this.makeLayer(W, H, '顔', (ctx) => {
+          const fg = ctx.createRadialGradient(cx, 330, 30, cx, 355, 165);
+          fg.addColorStop(0, '#fff4ed');
+          fg.addColorStop(0.78, skinBase);
+          fg.addColorStop(1, skinShade);
+          ctx.fillStyle = fg;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.8;
+          ctx.beginPath();
+          ctx.moveTo(cx - 134, 290);
+          ctx.bezierCurveTo(cx - 138, 395, cx - 102, 446, cx - 22, 476);
+          ctx.quadraticCurveTo(cx, 484, cx + 22, 476);
+          ctx.bezierCurveTo(cx + 102, 446, cx + 138, 395, cx + 134, 290);
+          ctx.bezierCurveTo(cx + 130, 178, cx - 130, 178, cx - 134, 290);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Soft forehead shadow under bangs
+          const sh = ctx.createLinearGradient(cx, 200, cx, 305);
+          sh.addColorStop(0, 'rgba(180, 120, 108, 0.24)');
+          sh.addColorStop(1, 'rgba(180, 120, 108, 0)');
+          ctx.fillStyle = sh;
+          ctx.fill();
+        }));
+
+        // 6. チーク (Cheek Blush)
+        layers.push(this.makeLayer(W, H, '頬チーク', (ctx) => {
+          for (const dir of [-1, 1]) {
+            const bx = cx + dir * 78, by = 392;
+            const g = ctx.createRadialGradient(bx, by, 4, bx, by, 34);
+            g.addColorStop(0, 'rgba(244, 126, 146, 0.52)');
+            g.addColorStop(1, 'rgba(244, 126, 146, 0)');
+            ctx.fillStyle = g;
+            ctx.beginPath();
+            ctx.ellipse(bx, by, 34, 20, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Cute anime blush hatch strokes
+            ctx.strokeStyle = 'rgba(232, 108, 130, 0.48)';
+            ctx.lineWidth = 2;
+            ctx.lineCap = 'round';
+            for (let k = -1; k <= 1; k++) {
+              ctx.beginPath();
+              ctx.moveTo(bx + k * 9 - 2, by + 5);
+              ctx.lineTo(bx + k * 9 + 3, by - 5);
+              ctx.stroke();
+            }
+          }
+        }));
+
+        // Helper for Left/Right eyes (Viewer's Right = Character's Left)
+        const drawEyeSclera = (ctx, ex, ey) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(ex, ey, 36, 30, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Subtle upper sclera shadow
+          const sg = ctx.createLinearGradient(ex, ey - 30, ex, ey + 5);
+          sg.addColorStop(0, 'rgba(130, 145, 178, 0.35)');
+          sg.addColorStop(1, 'rgba(130, 145, 178, 0)');
+          ctx.fillStyle = sg;
+          ctx.fill();
+        };
+
+        const drawIris = (ctx, ex, ey) => {
+          // Outer iris ring
+          const ig = ctx.createLinearGradient(ex, ey - 24, ex, ey + 26);
+          ig.addColorStop(0, '#1f496e');
+          ig.addColorStop(0.55, '#3b82b8');
+          ig.addColorStop(1, '#79d0e8');
+          ctx.fillStyle = ig;
+          ctx.beginPath();
+          ctx.ellipse(ex, ey + 1, 22, 25, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#183450';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          // Dark pupil
+          ctx.fillStyle = '#16273d';
+          ctx.beginPath();
+          ctx.ellipse(ex, ey + 2, 10, 12, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Crescent lower glow
+          ctx.fillStyle = 'rgba(186, 245, 255, 0.78)';
+          ctx.beginPath();
+          ctx.ellipse(ex, ey + 16, 12, 5.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Main specular highlight + secondary sparkle
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.ellipse(ex - 9, ey - 9, 6.5, 7.5, -0.25, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(ex + 9, ey + 8, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        };
+
+        const drawEyelash = (ctx, ex, ey, dir) => {
+          ctx.strokeStyle = '#2a2028';
+          ctx.fillStyle = '#2a2028';
+          ctx.lineCap = 'round';
+          // Bold upper lash arch
+          ctx.beginPath();
+          ctx.moveTo(ex - dir * 37, ey - 2);
+          ctx.bezierCurveTo(ex - dir * 24, ey - 34, ex + dir * 24, ey - 35, ex + dir * 40, ey - 10);
+          ctx.bezierCurveTo(ex + dir * 20, ey - 24, ex - dir * 20, ey - 23, ex - dir * 37, ey - 2);
+          ctx.closePath();
+          ctx.fill();
+
+          // Double eyelid crease
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(92, 65, 68, 0.72)';
+          ctx.beginPath();
+          ctx.moveTo(ex - dir * 24, ey - 34);
+          ctx.quadraticCurveTo(ex, ey - 42, ex + dir * 28, ey - 31);
+          ctx.stroke();
+
+          // Lower delicate lash
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = 'rgba(56, 40, 48, 0.65)';
+          ctx.beginPath();
+          ctx.moveTo(ex - dir * 18, ey + 28);
+          ctx.quadraticCurveTo(ex + dir * 4, ey + 31, ex + dir * 26, ey + 24);
+          ctx.stroke();
+        };
+
+        // 7-12. Eyes (Right & Left: sclera, iris, lashes)
+        const eyeY = 348, eyeOffset = 66;
+        layers.push(this.makeLayer(W, H, '右目_白目', (ctx) => drawEyeSclera(ctx, cx - eyeOffset, eyeY)));
+        layers.push(this.makeLayer(W, H, '左目_白目', (ctx) => drawEyeSclera(ctx, cx + eyeOffset, eyeY)));
+        layers.push(this.makeLayer(W, H, '右瞳', (ctx) => drawIris(ctx, cx - eyeOffset, eyeY)));
+        layers.push(this.makeLayer(W, H, '左瞳', (ctx) => drawIris(ctx, cx + eyeOffset, eyeY)));
+        layers.push(this.makeLayer(W, H, '右目_まつ毛', (ctx) => drawEyelash(ctx, cx - eyeOffset, eyeY, -1)));
+        layers.push(this.makeLayer(W, H, '左目_まつ毛', (ctx) => drawEyelash(ctx, cx + eyeOffset, eyeY, 1)));
+
+        // 13. 鼻 (Nose)
+        layers.push(this.makeLayer(W, H, '鼻', (ctx) => {
+          ctx.fillStyle = '#d99e8f';
+          ctx.beginPath();
+          ctx.moveTo(cx - 2, 382);
+          ctx.lineTo(cx + 3, 391);
+          ctx.lineTo(cx - 4, 392);
+          ctx.closePath();
+          ctx.fill();
+        }));
+
+        // 14. 口 (Mouth)
+        layers.push(this.makeLayer(W, H, '口', (ctx) => {
+          // Soft mouth interior for open scaling
+          ctx.fillStyle = '#cf6574';
+          ctx.beginPath();
+          ctx.moveTo(cx - 20, 424);
+          ctx.quadraticCurveTo(cx, 434, cx + 20, 424);
+          ctx.quadraticCurveTo(cx, 437, cx - 20, 424);
+          ctx.fill();
+
+          ctx.strokeStyle = '#733e48';
+          ctx.lineWidth = 3.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 22, 423);
+          ctx.quadraticCurveTo(cx, 433, cx + 22, 423);
+          ctx.stroke();
+
+          // Subtle lower lip highlight
+          ctx.fillStyle = 'rgba(240, 152, 160, 0.45)';
+          ctx.beginPath();
+          ctx.ellipse(cx, 437, 11, 3.5, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }));
+
+        // 15-16. 眉 (Brows)
+        const drawBrow = (ctx, bx, by, dir) => {
+          ctx.strokeStyle = hairDark;
+          ctx.lineWidth = 4.5;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(bx - dir * 32, by + 3);
+          ctx.quadraticCurveTo(bx, by - 8, bx + dir * 34, by + 5);
+          ctx.stroke();
+        };
+        layers.push(this.makeLayer(W, H, '右眉', (ctx) => drawBrow(ctx, cx - eyeOffset, 294, -1)));
+        layers.push(this.makeLayer(W, H, '左眉', (ctx) => drawBrow(ctx, cx + eyeOffset, 294, 1)));
+
+        // 17-18. 横髪 (Side Hair R & L)
+        const drawSideHair = (ctx, dir) => {
+          const g = ctx.createLinearGradient(cx, 200, cx, 570);
+          g.addColorStop(0, hairBase);
+          g.addColorStop(0.65, '#3f5a75');
+          g.addColorStop(1, hairLight);
+          ctx.fillStyle = g;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.8;
+          ctx.beginPath();
+          ctx.moveTo(cx + dir * 116, 206);
+          ctx.bezierCurveTo(cx + dir * 176, 258, cx + dir * 184, 425, cx + dir * 144, 558);
+          ctx.quadraticCurveTo(cx + dir * 118, 492, cx + dir * 108, 422);
+          ctx.bezierCurveTo(cx + dir * 124, 345, cx + dir * 120, 272, cx + dir * 94, 224);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        };
+        layers.push(this.makeLayer(W, H, '横髪_右', (ctx) => drawSideHair(ctx, -1)));
+        layers.push(this.makeLayer(W, H, '横髪_左', (ctx) => drawSideHair(ctx, 1)));
+
+        // 19. 前髪 (Front Hair / Bangs)
+        layers.push(this.makeLayer(W, H, '前髪', (ctx) => {
+          const g = ctx.createLinearGradient(cx, 128, cx, 355);
+          g.addColorStop(0, hairDark);
+          g.addColorStop(0.5, hairBase);
+          g.addColorStop(1, '#4d6f8f');
+          ctx.fillStyle = g;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.8;
+
+          ctx.beginPath();
+          ctx.moveTo(cx - 152, 276);
+          ctx.bezierCurveTo(cx - 156, 152, cx - 72, 124, cx, 126);
+          ctx.bezierCurveTo(cx + 72, 124, cx + 156, 152, cx + 152, 276);
+          // Bangs strands
+          ctx.quadraticCurveTo(cx + 122, 336, cx + 104, 316);
+          ctx.quadraticCurveTo(cx + 94, 270, cx + 82, 326);
+          ctx.quadraticCurveTo(cx + 58, 306, cx + 44, 255);
+          ctx.quadraticCurveTo(cx + 34, 320, cx + 8, 344);
+          ctx.quadraticCurveTo(cx - 8, 304, cx - 18, 258);
+          ctx.quadraticCurveTo(cx - 32, 324, cx - 56, 332);
+          ctx.quadraticCurveTo(cx - 72, 286, cx - 84, 260);
+          ctx.quadraticCurveTo(cx - 98, 324, cx - 122, 320);
+          ctx.quadraticCurveTo(cx - 142, 306, cx - 152, 276);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Anime hair halo sheen
+          ctx.strokeStyle = 'rgba(185, 222, 250, 0.52)';
+          ctx.lineWidth = 9;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - 88, 224);
+          ctx.quadraticCurveTo(cx - 42, 206, cx - 16, 222);
+          ctx.moveTo(cx + 18, 222);
+          ctx.quadraticCurveTo(cx + 52, 206, cx + 88, 224);
+          ctx.stroke();
+        }));
+
+        // 20. アホ毛 (Ahoge)
+        layers.push(this.makeLayer(W, H, 'アホ毛', (ctx) => {
+          ctx.fillStyle = hairBase;
+          ctx.strokeStyle = lineCol;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.moveTo(cx - 4, 134);
+          ctx.bezierCurveTo(cx - 18, 76, cx + 42, 54, cx + 70, 96);
+          ctx.bezierCurveTo(cx + 34, 78, cx + 8, 102, cx + 10, 134);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }));
+
+        return { width: W, height: H, layers };
+      }
+    };
+
+    /* =========================================================================
+       5. LIVE2D PARAMETERS, EXPRESSIONS & PHYSICS ENGINE
+       ========================================================================= */
+    const PARAM_GROUPS = [
+      {
+        title: '顔・体の動き',
+        items: [
+          { id: 'ParamAngleX', label: '角度 X (左右)', min: -30, max: 30, def: 0, step: 0.5 },
+          { id: 'ParamAngleY', label: '角度 Y (上下)', min: -30, max: 30, def: 0, step: 0.5 },
+          { id: 'ParamAngleZ', label: '角度 Z (傾き)', min: -30, max: 30, def: 0, step: 0.5 },
+          { id: 'ParamBodyAngleX', label: '体回転 X', min: -10, max: 10, def: 0, step: 0.2 },
+          { id: 'ParamBreath', label: '呼吸', min: 0, max: 1, def: 0.5, step: 0.01 }
+        ]
+      },
+      {
+        title: '目・眉',
+        items: [
+          { id: 'ParamEyeLOpen', label: '左目 開閉', min: 0, max: 1, def: 1, step: 0.01 },
+          { id: 'ParamEyeROpen', label: '右目 開閉', min: 0, max: 1, def: 1, step: 0.01 },
+          { id: 'ParamEyeBallX', label: '目玉 X', min: -1, max: 1, def: 0, step: 0.02 },
+          { id: 'ParamEyeBallY', label: '目玉 Y', min: -1, max: 1, def: 0, step: 0.02 },
+          { id: 'ParamBrowLY', label: '左眉 上下', min: -1, max: 1, def: 0, step: 0.02 },
+          { id: 'ParamBrowRY', label: '右眉 上下', min: -1, max: 1, def: 0, step: 0.02 }
+        ]
+      },
+      {
+        title: '口・表情',
+        items: [
+          { id: 'ParamMouthOpenY', label: '口 開閉', min: 0, max: 1, def: 0, step: 0.01 },
+          { id: 'ParamMouthForm', label: '口 変形 (笑顔↔不満)', min: -1, max: 1, def: 0.2, step: 0.02 },
+          { id: 'ParamCheek', label: '照れ (チーク強調)', min: 0, max: 1, def: 0.4, step: 0.02 }
+        ]
+      }
+    ];
+
+    const EXPRESSIONS = {
+      default:   { ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamBrowLY: 0, ParamBrowRY: 0, ParamMouthOpenY: 0, ParamMouthForm: 0.2, ParamCheek: 0.45 },
+      smile:     { ParamEyeLOpen: 0.15, ParamEyeROpen: 0.15, ParamBrowLY: 0.45, ParamBrowRY: 0.45, ParamMouthOpenY: 0.45, ParamMouthForm: 1.0, ParamCheek: 0.85 },
+      surprised: { ParamEyeLOpen: 1, ParamEyeROpen: 1, ParamBrowLY: 0.9, ParamBrowRY: 0.9, ParamMouthOpenY: 0.85, ParamMouthForm: -0.2, ParamCheek: 0.35 },
+      blush:     { ParamEyeLOpen: 0.85, ParamEyeROpen: 0.85, ParamBrowLY: -0.25, ParamBrowRY: -0.25, ParamMouthOpenY: 0.12, ParamMouthForm: 0.4, ParamCheek: 1.0 },
+      wink:      { ParamEyeLOpen: 0.05, ParamEyeROpen: 1.0, ParamBrowLY: 0.2, ParamBrowRY: 0.35, ParamMouthOpenY: 0.22, ParamMouthForm: 0.85, ParamCheek: 0.65 },
+      sleepy:    { ParamEyeLOpen: 0.42, ParamEyeROpen: 0.42, ParamBrowLY: -0.35, ParamBrowRY: -0.35, ParamMouthOpenY: 0.18, ParamMouthForm: -0.1, ParamCheek: 0.35 }
+    };
+
+    class PhysicsEngine {
+      constructor() {
+        this.enabled = true;
+        this.gain = 1.0;
+        this.stiffness = 26;
+        this.damping = 4.2;
+        this.wind = 0.15;
+        this.prevInput = { x: 0, y: 0, z: 0 };
+        this.groups = {
+          front: { pos: 0, vel: 0, posY: 0, velY: 0, mult: 0.95, freq: 1.15 },
+          back:  { pos: 0, vel: 0, posY: 0, velY: 0, mult: 1.25, freq: 0.85 },
+          acc:   { pos: 0, vel: 0, posY: 0, velY: 0, mult: 1.10, freq: 1.35 }
+        };
+      }
+
+      step(dt, angleX, angleY, angleZ, bodyX, timeSec) {
+        const safeDt = Math.min(dt, 0.04);
+        const vx = (angleX - this.prevInput.x) / Math.max(0.004, safeDt);
+        const vy = (angleY - this.prevInput.y) / Math.max(0.004, safeDt);
+        const vz = (angleZ - this.prevInput.z) / Math.max(0.004, safeDt);
+        this.prevInput = { x: angleX, y: angleY, z: angleZ };
+
+        if (!this.enabled) {
+          for (const g of Object.values(this.groups)) {
+            g.pos *= 0.85; g.vel = 0; g.posY *= 0.85; g.velY = 0;
+          }
+          return;
+        }
+
+        const gravityBias = -angleZ * 0.028 - bodyX * 0.022;
+        const inertiaX = (-vx * 0.014 - vz * 0.018) * this.gain;
+        const inertiaY = (-vy * 0.012) * this.gain;
+
+        for (const [key, g] of Object.entries(this.groups)) {
+          const windForce = this.wind * (Math.sin(timeSec * 1.9 * g.freq + (key === 'back' ? 1.1 : 0)) + 0.45 * Math.sin(timeSec * 3.7));
+          const targetX = (gravityBias + windForce) * g.mult;
+          const k = this.stiffness * g.freq;
+          const c = this.damping * Math.sqrt(g.freq);
+
+          const accX = k * (targetX - g.pos) - c * g.vel + inertiaX * g.mult;
+          g.vel += accX * safeDt;
+          g.pos += g.vel * safeDt;
+          g.pos = Math.max(-1.6, Math.min(1.6, g.pos));
+
+          const accY = k * (0 - g.posY) - c * g.velY + inertiaY * g.mult;
+          g.velY += accY * safeDt;
+          g.posY += g.velY * safeDt;
+          g.posY = Math.max(-1.2, Math.min(1.2, g.posY));
+        }
+      }
+    }
+
+    /* =========================================================================
+       6. MESH DEFORMATION ENGINE (Live2D Warp & Pseudo-3D Projection)
+       ========================================================================= */
+    const DeformEngine = {
+      computeLayerMesh(layer, docW, docH, params, phys, outVerts) {
+        const n = layer.grid || 6;
+        const cols = n + 1;
+        const rows = n + 1;
+
+        const ax = (params.ParamAngleX || 0) / 30; // -1..1
+        const ay = (params.ParamAngleY || 0) / 30; // -1..1
+        const az = (params.ParamAngleZ || 0) * Math.PI / 180 * 0.72;
+        const bodyX = (params.ParamBodyAngleX || 0) / 10;
+        const breath = params.ParamBreath ?? 0.5;
+        const role = layer.role || 'other';
+
+        const isBody = role === 'body' || role === 'accessory';
+        const isStatic = role === 'other';
+        const headCx = layer.headCenter ? layer.headCenter.x : docW * 0.5;
+        const headCy = layer.headCenter ? layer.headCenter.y : docH * 0.42;
+        const bodyPivotX = docW * 0.5;
+        const bodyPivotY = docH * 0.92;
+
+        // Layer-local pivot in doc space
+        const pivDocX = layer.left + layer.width * layer.pivotX;
+        const pivDocY = layer.top + layer.height * layer.pivotY;
+
+        // Depth-layered parallax offsets
+        const depth = layer.depthZ ?? 0;
+        const headShiftX = isStatic ? 0 : (isBody ? bodyX * 14 : ax * (28 + depth * 36) + bodyX * 16);
+        const headShiftY = isStatic ? 0 : (isBody ? -breath * 4.5 : -ay * (22 + depth * 28) - breath * 5.2);
+        const rotAngle = isStatic ? 0 : (isBody ? bodyX * 0.08 + az * 0.18 : az + bodyX * 0.07);
+        const cosR = Math.cos(rotAngle);
+        const sinR = Math.sin(rotAngle);
+
+        // Physics swing selection
+        let swingX = 0, swingY = 0;
+        if (layer.physics > 0.01) {
+          const grp = role === 'back_hair' ? phys.groups.back : (role === 'accessory' ? phys.groups.acc : phys.groups.front);
+          swingX = grp.pos * 34 * layer.physics;
+          swingY = grp.posY * 14 * layer.physics;
+        }
+
+        // Role-specific expression parameters
+        const eyeLOpen = params.ParamEyeLOpen ?? 1;
+        const eyeROpen = params.ParamEyeROpen ?? 1;
+        const eyeBallX = params.ParamEyeBallX ?? 0;
+        const eyeBallY = params.ParamEyeBallY ?? 0;
+        const browLY = params.ParamBrowLY ?? 0;
+        const browRY = params.ParamBrowRY ?? 0;
+        const mouthOpen = params.ParamMouthOpenY ?? 0;
+        const mouthForm = params.ParamMouthForm ?? 0;
+
+        let idx = 0;
+        for (let r = 0; r < rows; r++) {
+          const v = r / n; // 0 (top) .. 1 (bottom)
+          for (let c = 0; c < cols; c++) {
+            const u = c / n; // 0 (left) .. 1 (right)
+            let x = layer.left + u * layer.width;
+            let y = layer.top + v * layer.height;
+
+            // --- Part-Specific Local Mesh Deformation ---
+            if (role === 'eye_l' || role === 'eye_r' || role === 'iris_l' || role === 'iris_r') {
+              const isLeft = role.endsWith('_l');
+              const open = isLeft ? eyeLOpen : eyeROpen;
+              // Eyeball gaze tracking for iris
+              if (role === 'iris_l' || role === 'iris_r') {
+                x += eyeBallX * (layer.width * 0.24);
+                y -= eyeBallY * (layer.height * 0.18);
+              }
+              // Blink vertical collapse toward lower-mid eyelid line
+              const closeLineY = layer.top + layer.height * 0.62;
+              const openScale = 0.06 + 0.94 * open;
+              y = closeLineY + (y - closeLineY) * openScale;
+              // Smiling eye arch when nearly closed + positive mouth form
+              const smileArch = (1 - open) * Math.max(0, mouthForm) * 8 * (1 - Math.pow(2 * u - 1, 2));
+              y -= smileArch;
+            } else if (role === 'brow_l' || role === 'brow_r') {
+              const by = role === 'brow_l' ? browLY : browRY;
+              const dir = role === 'brow_l' ? 1 : -1;
+              y -= by * 16;
+              // Tilt inner corner for expressive emotion
+              const innerFactor = dir > 0 ? (1 - u) : u;
+              y -= by * 6 * innerFactor;
+            } else if (role === 'mouth') {
+              const mcY = layer.top + layer.height * 0.45;
+              const openStretch = 1 + mouthOpen * 1.45;
+              const arch = Math.pow(2 * u - 1, 2); // 1 at corners, 0 at center
+              y = mcY + (y - mcY) * openStretch;
+              // Corners lift on smile, drop on frown
+              y -= mouthForm * 8.5 * arch;
+              // Narrow slightly when making "O" open mouth
+              const mcX = layer.left + layer.width * 0.5;
+              x = mcX + (x - mcX) * (1 - mouthOpen * 0.12 + mouthForm * 0.08);
+            } else if (role === 'body') {
+              // Subtle breathing chest expansion
+              const breatheScale = 1 + (breath - 0.5) * 0.025 * (1 - v);
+              x = bodyPivotX + (x - bodyPivotX) * breatheScale;
+              y = bodyPivotY + (y - bodyPivotY) * (1 + (breath - 0.5) * 0.015);
+            }
+
+            // --- Hair & Accessory Pendulum Mesh Bend (pinned at pivotY, swings quadratically away) ---
+            if (layer.physics > 0.01) {
+              const span = Math.max(0.15, layer.pivotY, 1 - layer.pivotY);
+              const distFromRoot = Math.max(0, Math.min(1, Math.abs(v - layer.pivotY) / span));
+              const bend = Math.pow(distFromRoot, 1.65);
+              x += swingX * bend;
+              y += swingY * bend + Math.abs(swingX) * 0.12 * bend;
+            }
+
+            // --- Pseudo-3D Head Rotation (Cylindrical Foreshortening + Vertical Arc) ---
+            if (!isStatic && !isBody) {
+              const rx = (x - headCx) / (docW * 0.28);
+              const ry = (y - headCy) / (docH * 0.28);
+
+              // Cylindrical X foreshortening (far side compresses, near side stretches slightly)
+              const foreshorten = 1 - Math.abs(ax) * 0.11 - ax * rx * 0.065;
+              x = headCx + (x - headCx) * foreshorten;
+
+              // Curved vertical arc when turning left/right or up/down
+              y += ay * (rx * rx) * 7.5;
+              x += ax * (ry * ry) * 3.5;
+
+              // Rotate around head pivot
+              const dx = x - headCx;
+              const dy = y - headCy;
+              x = headCx + dx * cosR - dy * sinR + headShiftX;
+              y = headCy + dx * sinR + dy * cosR + headShiftY;
+            } else if (isBody) {
+              const dx = x - bodyPivotX;
+              const dy = y - bodyPivotY;
+              x = bodyPivotX + dx * cosR - dy * sinR + headShiftX;
+              y = bodyPivotY + dx * sinR + dy * cosR + headShiftY;
+              // Extra subtle torso perspective tilt
+              x += ax * 5 * (1 - v);
+            }
+
+            // Pivot-relative offset preservation when user tweaks pivot manually
+            if (role === 'front_hair' || role === 'side_hair' || role === 'back_hair') {
+              const pdx = x - pivDocX;
+              x = pivDocX + pdx;
+            }
+
+            outVerts[idx++] = x;
+            outVerts[idx++] = y;
+          }
+        }
+        return outVerts;
+      }
+    };
+
+    /* =========================================================================
+       7. WEBGL TRIANGLE MESH RENDERER (+ 2D Wireframe & Pivot Gizmo Overlay)
+       ========================================================================= */
+    class Live2DStageRenderer {
+      constructor(glCanvas, overlayCanvas) {
+        this.glCanvas = glCanvas;
+        this.overlayCanvas = overlayCanvas;
+        this.octx = overlayCanvas.getContext('2d');
+        this.gl = glCanvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: true });
+        this.useWebGL = !!this.gl;
+        this.meshBuffers = new Map(); // gridSize -> { uv, indices, indexCount }
+
+        if (this.useWebGL) this.initGL();
+      }
+
+      initGL() {
+        const gl = this.gl;
+        const vsSrc = `
+          attribute vec2 a_pos;
+          attribute vec2 a_uv;
+          uniform vec2 u_res;
+          uniform vec2 u_pan;
+          uniform float u_scale;
+          uniform vec2 u_docSize;
+          varying vec2 v_uv;
+          void main() {
+            vec2 centered = (a_pos - u_docSize * 0.5) * u_scale + u_res * 0.5 + u_pan;
+            vec2 clip = (centered / u_res) * 2.0 - 1.0;
+            gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
+            v_uv = a_uv;
+          }
+        `;
+        const fsSrc = `
+          precision mediump float;
+          varying vec2 v_uv;
+          uniform sampler2D u_tex;
+          uniform float u_opacity;
+          void main() {
+            vec4 c = texture2D(u_tex, v_uv);
+            gl_FragColor = c * u_opacity;
+          }
+        `;
+        const compile = (type, src) => {
+          const s = gl.createShader(type);
+          gl.shaderSource(s, src);
+          gl.compileShader(s);
+          return s;
+        };
+        const prog = gl.createProgram();
+        gl.attachShader(prog, compile(gl.VERTEX_SHADER, vsSrc));
+        gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, fsSrc));
+        gl.linkProgram(prog);
+        gl.useProgram(prog);
+
+        this.prog = prog;
+        this.loc = {
+          pos: gl.getAttribLocation(prog, 'a_pos'),
+          uv: gl.getAttribLocation(prog, 'a_uv'),
+          res: gl.getUniformLocation(prog, 'u_res'),
+          pan: gl.getUniformLocation(prog, 'u_pan'),
+          scale: gl.getUniformLocation(prog, 'u_scale'),
+          docSize: gl.getUniformLocation(prog, 'u_docSize'),
+          opacity: gl.getUniformLocation(prog, 'u_opacity')
+        };
+
+        this.posBuf = gl.createBuffer();
+        gl.enable(gl.BLEND);
+      }
+
+      getGridGeometry(n) {
+        if (this.meshBuffers.has(n)) return this.meshBuffers.get(n);
+        const cols = n + 1, rows = n + 1;
+        const uvs = new Float32Array(cols * rows * 2);
+        let uIdx = 0;
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            uvs[uIdx++] = c / n;
+            uvs[uIdx++] = r / n;
+          }
+        }
+        const indices = new Uint16Array(n * n * 6);
+        let iIdx = 0;
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            const tl = r * cols + c;
+            const tr = tl + 1;
+            const bl = (r + 1) * cols + c;
+            const br = bl + 1;
+            indices[iIdx++] = tl; indices[iIdx++] = tr; indices[iIdx++] = bl;
+            indices[iIdx++] = tr; indices[iIdx++] = br; indices[iIdx++] = bl;
+          }
+        }
+        const geo = {
+          uvs,
+          indices,
+          indexCount: indices.length,
+          verts: new Float32Array(cols * rows * 2),
+          uvBuf: null,
+          idxBuf: null
+        };
+        if (this.useWebGL) {
+          const gl = this.gl;
+          geo.uvBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, geo.uvBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, uvs, gl.STATIC_DRAW);
+
+          geo.idxBuf = gl.createBuffer();
+          gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, geo.idxBuf);
+          gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+        }
+        this.meshBuffers.set(n, geo);
+        return geo;
+      }
+
+      uploadLayerTexture(layer) {
+        if (!this.useWebGL) return;
+        const gl = this.gl;
+        if (layer.glTexture) gl.deleteTexture(layer.glTexture);
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer.canvas);
+        layer.glTexture = tex;
+      }
+
+      disposeLayers(layers) {
+        if (!this.useWebGL || !layers) return;
+        for (const l of layers) {
+          if (l.glTexture) { this.gl.deleteTexture(l.glTexture); l.glTexture = null; }
+        }
+      }
+
+      resize(width, height) {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.floor(width * dpr));
+        const h = Math.max(1, Math.floor(height * dpr));
+        if (this.glCanvas.width !== w || this.glCanvas.height !== h) {
+          this.glCanvas.width = w;
+          this.glCanvas.height = h;
+          this.overlayCanvas.width = w;
+          this.overlayCanvas.height = h;
+        }
+        this.dpr = dpr;
+        this.viewW = width;
+        this.viewH = height;
+      }
+
+      docToScreen(x, y, docW, docH, scale, panX, panY) {
+        return {
+          x: (x - docW * 0.5) * scale + this.viewW * 0.5 + panX,
+          y: (y - docH * 0.5) * scale + this.viewH * 0.5 + panY
+        };
+      }
+
+      screenToDoc(sx, sy, docW, docH, scale, panX, panY) {
+        return {
+          x: (sx - this.viewW * 0.5 - panX) / scale + docW * 0.5,
+          y: (sy - this.viewH * 0.5 - panY) / scale + docH * 0.5
+        };
+      }
+
+      render(state) {
+        const { docWidth, docHeight, layers, params, physics, zoom, panX, panY, showMesh, editPivot, selectedLayerId } = state;
+        const baseFit = Math.min((this.viewW - 40) / docWidth, (this.viewH - 40) / docHeight);
+        const scale = Math.max(0.05, baseFit * zoom);
+        state.effectiveScale = scale;
+
+        let totalTris = 0;
+
+        if (this.useWebGL) {
+          const gl = this.gl;
+          gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.useProgram(this.prog);
+          gl.uniform2f(this.loc.res, this.viewW, this.viewH);
+          gl.uniform2f(this.loc.pan, panX, panY);
+          gl.uniform1f(this.loc.scale, scale);
+          gl.uniform2f(this.loc.docSize, docWidth, docHeight);
+        }
+
+        const octx = this.octx;
+        octx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        octx.clearRect(0, 0, this.viewW, this.viewH);
+
+        const primaryCol = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim() || '#2563eb';
+
+        for (const layer of layers) {
+          if (!layer.visible) continue;
+          const n = layer.grid || 6;
+          const geo = this.getGridGeometry(n);
+          DeformEngine.computeLayerMesh(layer, docWidth, docHeight, params, physics, geo.verts);
+          totalTris += n * n * 2;
+
+          let layerOpacity = layer.opacity ?? 1;
+          if (layer.role === 'cheek') {
+            layerOpacity = Math.min(1, layerOpacity * (0.25 + (params.ParamCheek ?? 0.45) * 1.15));
+          }
+
+          if (this.useWebGL && layer.glTexture) {
+            const gl = this.gl;
+            // Blend mode mapping (premultiplied alpha)
+            if (layer.blendMode === 'add ' || layer.blendMode === 'lddg') {
+              gl.blendFunc(gl.ONE, gl.ONE);
+            } else if (layer.blendMode === 'scrn') {
+              gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_COLOR);
+            } else {
+              gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            }
+
+            gl.uniform1f(this.loc.opacity, layerOpacity);
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, layer.glTexture);
+
+            gl.bindBuffer(gl.ARRAY_BUFFER, this.posBuf);
+            gl.bufferData(gl.ARRAY_BUFFER, geo.verts, gl.DYNAMIC_DRAW);
+            gl.enableVertexAttribArray(this.loc.pos);
+            gl.vertexAttribPointer(this.loc.pos, 2, gl.FLOAT, false, 0, 0);
+
+            gl.bindBuffer(gl.ARRAY_BUFFER, geo.uvBuf);
+            gl.enableVertexAttribArray(this.loc.uv);
+            gl.vertexAttribPointer(this.loc.uv, 2, gl.FLOAT, false, 0, 0);
+
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, geo.idxBuf);
+            gl.drawElements(gl.TRIANGLES, geo.indexCount, gl.UNSIGNED_SHORT, 0);
+          } else {
+            // Simple Canvas2D fallback if WebGL is unavailable
+            const p = this.docToScreen(geo.verts[0], geo.verts[1], docWidth, docHeight, scale, panX, panY);
+            octx.save();
+            octx.globalAlpha = layerOpacity;
+            octx.drawImage(layer.canvas, p.x, p.y, layer.width * scale, layer.height * scale);
+            octx.restore();
+          }
+
+          // Overlay Mesh Wireframe
+          const isSelected = layer.id === selectedLayerId;
+          if (showMesh) {
+            octx.save();
+            octx.strokeStyle = isSelected ? '#10b981' : 'rgba(16, 185, 129, 0.14)';
+            octx.lineWidth = isSelected ? 1.2 : 0.65;
+            octx.beginPath();
+            const idxs = geo.indices;
+            for (let t = 0; t < idxs.length; t += 3) {
+              const a = idxs[t] * 2, b = idxs[t + 1] * 2, c = idxs[t + 2] * 2;
+              const pa = this.docToScreen(geo.verts[a], geo.verts[a + 1], docWidth, docHeight, scale, panX, panY);
+              const pb = this.docToScreen(geo.verts[b], geo.verts[b + 1], docWidth, docHeight, scale, panX, panY);
+              const pc = this.docToScreen(geo.verts[c], geo.verts[c + 1], docWidth, docHeight, scale, panX, panY);
+              octx.moveTo(pa.x, pa.y);
+              octx.lineTo(pb.x, pb.y);
+              octx.lineTo(pc.x, pc.y);
+              octx.closePath();
+            }
+            octx.stroke();
+
+            // Draw vertices on selected layer
+            if (isSelected) {
+              octx.fillStyle = '#34d399';
+              for (let k = 0; k < geo.verts.length; k += 2) {
+                const pt = this.docToScreen(geo.verts[k], geo.verts[k + 1], docWidth, docHeight, scale, panX, panY);
+                octx.fillRect(pt.x - 1.8, pt.y - 1.8, 3.6, 3.6);
+              }
+            }
+            octx.restore();
+          }
+
+          // Pivot Gizmo Handle on Selected Layer
+          if (editPivot && isSelected) {
+            const pxDoc = layer.left + layer.width * layer.pivotX;
+            const pyDoc = layer.top + layer.height * layer.pivotY;
+            const pScr = this.docToScreen(pxDoc, pyDoc, docWidth, docHeight, scale, panX, panY);
+
+            // Bounding box
+            const tl = this.docToScreen(layer.left, layer.top, docWidth, docHeight, scale, panX, panY);
+            octx.save();
+            octx.setLineDash([4, 4]);
+            octx.strokeStyle = primaryCol;
+            octx.lineWidth = 1.25;
+            octx.strokeRect(tl.x, tl.y, layer.width * scale, layer.height * scale);
+            octx.setLineDash([]);
+
+            // Crosshair handle
+            octx.beginPath();
+            octx.arc(pScr.x, pScr.y, 10, 0, Math.PI * 2);
+            octx.fillStyle = 'rgba(255,255,255,0.9)';
+            octx.fill();
+            octx.lineWidth = 2.5;
+            octx.strokeStyle = primaryCol;
+            octx.stroke();
+
+            octx.beginPath();
+            octx.moveTo(pScr.x - 16, pScr.y); octx.lineTo(pScr.x + 16, pScr.y);
+            octx.moveTo(pScr.x, pScr.y - 16); octx.lineTo(pScr.x, pScr.y + 16);
+            octx.lineWidth = 1.5;
+            octx.stroke();
+            octx.restore();
+          }
+        }
+
+        state.totalTris = totalTris;
+      }
+    }
+
+    /* =========================================================================
+       8. STUDIO APPLICATION STATE & CONTROLLER
+       ========================================================================= */
+    const state = {
+      modelName: 'サンプル「ミライ」',
+      docWidth: 768,
+      docHeight: 768,
+      layers: [],
+      selectedLayerId: null,
+      params: {},
+      targetExpr: { ...EXPRESSIONS.default },
+      activeExpr: 'default',
+      activeMotion: 'idle',
+      motionTime: 0,
+      trackCursor: true,
+      autoBlink: true,
+      showMesh: false,
+      editPivot: false,
+      zoom: 1.0,
+      panX: 0,
+      panY: 0,
+      effectiveScale: 1,
+      cursorNormX: 0,
+      cursorNormY: 0,
+      blinkState: { nextAt: 2.4, phase: 0, active: false },
+      eyeLink: true,
+      lipSyncMode: 'off', // 'off' | 'sim' | 'mic'
+      micAnalyser: null,
+      micStream: null,
+      physics: new PhysicsEngine(),
+      totalTris: 0,
+      draggingPivot: false,
+      panning: false,
+      panStart: { x: 0, y: 0, origX: 0, origY: 0 },
+      isRecording: false
+    };
+
+    // Init default parameter values
+    for (const grp of PARAM_GROUPS) {
+      for (const item of grp.items) state.params[item.id] = item.def;
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const glCanvas = $('gl-canvas');
+    const overlayCanvas = $('overlay-canvas');
+    const stageViewport = $('stage-viewport');
+    const renderer = new Live2DStageRenderer(glCanvas, overlayCanvas);
+
+    let toastTimer = null;
+    function showToast(msg, duration = 3200) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
+    }
+
+    function loadDocument(doc, title) {
+      renderer.disposeLayers(state.layers);
+      state.modelName = title;
+      state.docWidth = doc.width;
+      state.docHeight = doc.height;
+      state.layers = AutoRigger.rigAll(doc.layers, doc.width, doc.height);
+      for (const l of state.layers) renderer.uploadLayerTexture(l);
+
+      state.selectedLayerId = state.layers.length > 0 ? state.layers[state.layers.length - 1].id : null;
+      state.zoom = 1.0;
+      state.panX = 0;
+      state.panY = 0;
+
+      $('model-subtitle').textContent = `${title} · ${doc.width}×${doc.height}px · ${state.layers.length}レイヤー`;
+      $('layer-count').textContent = state.layers.length;
+      renderLayerList();
+      syncLayerInspector();
+    }
+
+    /* ---------------- Layer List & Inspector UI ---------------- */
+    function renderLayerList() {
+      const container = $('layer-list');
+      const query = ($('layer-search').value || '').trim().toLowerCase();
+      container.innerHTML = '';
+
+      // Display top-to-bottom (Photoshop order)
+      const reversed = [...state.layers].reverse();
+      for (const layer of reversed) {
+        if (query && !layer.name.toLowerCase().includes(query) && !(ROLE_DEFAULTS[layer.role]?.label || '').includes(query)) {
+          continue;
+        }
+        const row = document.createElement('div');
+        const active = layer.id === state.selectedLayerId;
+        row.className = `flex items-center gap-2 px-2 py-1.5 rounded-md border text-xs cursor-pointer transition ${
+          active ? 'layer-item-active' : 'border-transparent hover:bg-[var(--card)]'
+        }`;
+
+        const eyeBtn = document.createElement('button');
+        eyeBtn.type = 'button';
+        eyeBtn.title = layer.visible ? '非表示にする' : '表示する';
+        eyeBtn.className = `p-1 rounded hover:bg-[var(--secondary)] cursor-pointer ${layer.visible ? 'text-[var(--foreground)]' : 'text-[var(--muted-foreground)] opacity-45'}`;
+        eyeBtn.innerHTML = layer.visible
+          ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>'
+          : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+        eyeBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          layer.visible = !layer.visible;
+          renderLayerList();
+        });
+
+        const thumb = document.createElement('img');
+        thumb.src = layer.thumbUrl;
+        thumb.alt = '';
+        thumb.className = 'w-7 h-7 rounded bg-[var(--background)] border border-[var(--border)] object-contain shrink-0';
+
+        const meta = document.createElement('div');
+        meta.className = 'min-w-0 flex-1';
+        const titleEl = document.createElement('div');
+        titleEl.className = 'font-medium truncate';
+        titleEl.textContent = layer.name;
+        const subEl = document.createElement('div');
+        subEl.className = 'text-[11px] text-[var(--muted-foreground)] flex items-center gap-1.5';
+        const roleLabel = ROLE_DEFAULTS[layer.role]?.label || 'その他';
+        subEl.innerHTML = `<span>${roleLabel}</span>${layer.physics > 0.05 ? '<span>· 物理揺れ</span>' : ''}`;
+        meta.appendChild(titleEl);
+        meta.appendChild(subEl);
+
+        row.appendChild(eyeBtn);
+        row.appendChild(thumb);
+        row.appendChild(meta);
+        row.addEventListener('click', () => {
+          state.selectedLayerId = layer.id;
+          renderLayerList();
+          syncLayerInspector();
+        });
+        container.appendChild(row);
+      }
+    }
+
+    function getSelectedLayer() {
+      return state.layers.find(l => l.id === state.selectedLayerId) || null;
+    }
+
+    function syncLayerInspector() {
+      const layer = getSelectedLayer();
+      if (!layer) {
+        $('insp-layer-name').textContent = 'レイヤー未選択';
+        return;
+      }
+      $('insp-layer-name').textContent = layer.name;
+      $('insp-role').value = layer.role;
+      $('insp-depth').value = layer.depthZ;
+      $('insp-depth-val').textContent = layer.depthZ.toFixed(2);
+      $('insp-phys').value = layer.physics;
+      $('insp-phys-val').textContent = layer.physics.toFixed(2);
+      $('insp-grid').value = layer.grid;
+      $('insp-grid-val').textContent = `${layer.grid}×${layer.grid}`;
+      $('insp-opacity').value = layer.opacity;
+      $('insp-opacity-val').textContent = `${Math.round(layer.opacity * 100)}%`;
+    }
+
+    $('insp-role').addEventListener('change', (e) => {
+      const layer = getSelectedLayer();
+      if (!layer) return;
+      const newRole = e.target.value;
+      const def = ROLE_DEFAULTS[newRole] || ROLE_DEFAULTS.other;
+      layer.role = newRole;
+      layer.depthZ = def.depthZ;
+      layer.physics = def.physics;
+      const p = AutoRigger.computeDefaultPivot(layer, newRole);
+      layer.pivotX = p.x;
+      layer.pivotY = p.y;
+      syncLayerInspector();
+      renderLayerList();
+    });
+
+    $('insp-depth').addEventListener('input', (e) => {
+      const layer = getSelectedLayer(); if (!layer) return;
+      layer.depthZ = parseFloat(e.target.value);
+      $('insp-depth-val').textContent = layer.depthZ.toFixed(2);
+    });
+    $('insp-phys').addEventListener('input', (e) => {
+      const layer = getSelectedLayer(); if (!layer) return;
+      layer.physics = parseFloat(e.target.value);
+      $('insp-phys-val').textContent = layer.physics.toFixed(2);
+      renderLayerList();
+    });
+    $('insp-grid').addEventListener('input', (e) => {
+      const layer = getSelectedLayer(); if (!layer) return;
+      layer.grid = parseInt(e.target.value, 10);
+      $('insp-grid-val').textContent = `${layer.grid}×${layer.grid}`;
+    });
+    $('insp-opacity').addEventListener('input', (e) => {
+      const layer = getSelectedLayer(); if (!layer) return;
+      layer.opacity = parseFloat(e.target.value);
+      $('insp-opacity-val').textContent = `${Math.round(layer.opacity * 100)}%`;
+    });
+    $('btn-reset-layer').addEventListener('click', () => {
+      const layer = getSelectedLayer(); if (!layer) return;
+      const def = ROLE_DEFAULTS[layer.role] || ROLE_DEFAULTS.other;
+      layer.depthZ = def.depthZ;
+      layer.physics = def.physics;
+      layer.grid = def.grid;
+      layer.opacity = 1;
+      const p = AutoRigger.computeDefaultPivot(layer, layer.role);
+      layer.pivotX = p.x; layer.pivotY = p.y;
+      syncLayerInspector();
+      renderLayerList();
+      showToast(`「${layer.name}」の設定を初期化しました`);
+    });
+    $('layer-search').addEventListener('input', renderLayerList);
+
+    /* ---------------- Parameter Sliders UI ---------------- */
+    const sliderRefs = {};
+    function buildParamSliders() {
+      const container = $('param-sliders-container');
+      container.innerHTML = '';
+
+      for (const group of PARAM_GROUPS) {
+        const card = document.createElement('div');
+        card.className = 'bg-[var(--card)] border border-[var(--border)] rounded-lg p-3 space-y-2.5';
+
+        const header = document.createElement('div');
+        header.className = 'flex items-center justify-between';
+        header.innerHTML = `<span class="font-semibold">${group.title}</span>`;
+
+        if (group.title === '目・眉') {
+          const linkLbl = document.createElement('label');
+          linkLbl.className = 'flex items-center gap-1.5 text-[var(--muted-foreground)] cursor-pointer';
+          linkLbl.innerHTML = `<input id="chk-eye-link" type="checkbox" checked class="accent-[var(--primary)] cursor-pointer" /><span>左右連動</span>`;
+          linkLbl.querySelector('input').addEventListener('change', (e) => { state.eyeLink = e.target.checked; });
+          header.appendChild(linkLbl);
+        }
+        card.appendChild(header);
+
+        for (const item of group.items) {
+          const row = document.createElement('label');
+          row.className = 'block space-y-1';
+          const top = document.createElement('div');
+          top.className = 'flex items-center justify-between gap-2';
+          const lbl = document.createElement('span');
+          lbl.className = 'text-[var(--muted-foreground)] truncate';
+          lbl.textContent = item.label;
+          lbl.title = item.id;
+          const val = document.createElement('span');
+          val.className = 'font-mono tabular-nums text-[var(--foreground)]';
+          val.textContent = item.def.toFixed(item.step < 0.1 ? 2 : 1);
+
+          const input = document.createElement('input');
+          input.type = 'range';
+          input.min = item.min;
+          input.max = item.max;
+          input.step = item.step;
+          input.value = item.def;
+          input.className = 'studio-slider';
+
+          input.addEventListener('input', () => {
+            const v = parseFloat(input.value);
+            state.params[item.id] = v;
+            state.targetExpr[item.id] = v;
+            // Temporarily pause cursor tracking on manual head drag
+            if (item.id === 'ParamAngleX' || item.id === 'ParamAngleY' || item.id === 'ParamAngleZ') {
+              setToggleState('toggle-track', false);
+              state.trackCursor = false;
+            }
+            if (state.eyeLink) {
+              if (item.id === 'ParamEyeLOpen') { state.params.ParamEyeROpen = v; state.targetExpr.ParamEyeROpen = v; }
+              if (item.id === 'ParamEyeROpen') { state.params.ParamEyeLOpen = v; state.targetExpr.ParamEyeLOpen = v; }
+              if (item.id === 'ParamBrowLY') { state.params.ParamBrowRY = v; state.targetExpr.ParamBrowRY = v; }
+              if (item.id === 'ParamBrowRY') { state.params.ParamBrowLY = v; state.targetExpr.ParamBrowLY = v; }
+            }
+            syncParamSliders();
+          });
+
+          top.appendChild(lbl);
+          top.appendChild(val);
+          row.appendChild(top);
+          row.appendChild(input);
+          card.appendChild(row);
+          sliderRefs[item.id] = { input, val, step: item.step };
+        }
+        container.appendChild(card);
+      }
+    }
+
+    function syncParamSliders() {
+      for (const [id, ref] of Object.entries(sliderRefs)) {
+        const v = state.params[id] ?? 0;
+        ref.input.value = v;
+        ref.val.textContent = v.toFixed(ref.step < 0.1 ? 2 : 1);
+      }
+    }
+
+    $('btn-reset-params').addEventListener('click', () => {
+      for (const grp of PARAM_GROUPS) {
+        for (const item of grp.items) state.params[item.id] = item.def;
+      }
+      state.targetExpr = { ...EXPRESSIONS.default };
+      state.activeExpr = 'default';
+      updateExprButtons();
+      syncParamSliders();
+    });
+
+    /* ---------------- Toggle & Stage Controls ---------------- */
+    function setToggleState(id, active) {
+      const btn = $(id);
+      btn.dataset.active = String(active);
+      if (active) {
+        btn.classList.remove('bg-[var(--secondary)]', 'text-[var(--secondary-foreground)]');
+        btn.classList.add('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+      } else {
+        btn.classList.remove('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+        btn.classList.add('bg-[var(--secondary)]', 'text-[var(--secondary-foreground)]');
+      }
+    }
+
+    $('toggle-track').addEventListener('click', () => {
+      state.trackCursor = !state.trackCursor;
+      setToggleState('toggle-track', state.trackCursor);
+    });
+    $('toggle-blink').addEventListener('click', () => {
+      state.autoBlink = !state.autoBlink;
+      setToggleState('toggle-blink', state.autoBlink);
+    });
+    $('toggle-mesh').addEventListener('click', () => {
+      state.showMesh = !state.showMesh;
+      setToggleState('toggle-mesh', state.showMesh);
+    });
+    $('toggle-pivot').addEventListener('click', () => {
+      state.editPivot = !state.editPivot;
+      setToggleState('toggle-pivot', state.editPivot);
+      $('pivot-hint').classList.toggle('hidden', !state.editPivot);
+    });
+
+    $('stage-bg-select').addEventListener('change', (e) => {
+      stageViewport.classList.remove('stage-checker', 'stage-dark', 'stage-light', 'stage-chroma');
+      stageViewport.classList.add(`stage-${e.target.value}`);
+    });
+
+    function updateZoomDisplay() {
+      $('btn-zoom-reset').textContent = `${Math.round(state.zoom * 100)}%`;
+    }
+    $('btn-zoom-in').addEventListener('click', () => { state.zoom = Math.min(3.5, state.zoom * 1.15); updateZoomDisplay(); });
+    $('btn-zoom-out').addEventListener('click', () => { state.zoom = Math.max(0.3, state.zoom / 1.15); updateZoomDisplay(); });
+    $('btn-zoom-reset').addEventListener('click', () => { state.zoom = 1.0; state.panX = 0; state.panY = 0; updateZoomDisplay(); });
+
+    /* ---------------- Expressions, Motions & Lip-Sync ---------------- */
+    function updateExprButtons() {
+      document.querySelectorAll('.expr-btn').forEach(btn => {
+        const active = btn.dataset.expr === state.activeExpr;
+        btn.classList.toggle('bg-[var(--primary)]', active);
+        btn.classList.toggle('text-[var(--primary-foreground)]', active);
+        btn.classList.toggle('bg-[var(--secondary)]', !active);
+        btn.classList.toggle('text-[var(--secondary-foreground)]', !active);
+      });
+    }
+    document.querySelectorAll('.expr-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeExpr = btn.dataset.expr;
+        state.targetExpr = { ...EXPRESSIONS[state.activeExpr] };
+        updateExprButtons();
+      });
+    });
+
+    function updateMotionButtons() {
+      document.querySelectorAll('.motion-btn').forEach(btn => {
+        const active = btn.dataset.motion === state.activeMotion;
+        btn.classList.toggle('bg-[var(--primary)]', active);
+        btn.classList.toggle('text-[var(--primary-foreground)]', active);
+        btn.classList.toggle('bg-[var(--secondary)]', !active);
+        btn.classList.toggle('text-[var(--secondary-foreground)]', !active);
+      });
+    }
+    document.querySelectorAll('.motion-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeMotion = btn.dataset.motion;
+        state.motionTime = 0;
+        updateMotionButtons();
+      });
+    });
+
+    $('btn-lipsync').addEventListener('click', async () => {
+      const btn = $('btn-lipsync');
+      if (state.lipSyncMode === 'off') {
+        // Try real microphone first; fallback seamlessly to simulated voice wave
+        try {
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            src.connect(analyser);
+            state.micStream = stream;
+            state.micAnalyser = analyser;
+            state.lipSyncMode = 'mic';
+            btn.textContent = 'リップシンク: マイク';
+            btn.classList.add('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+            btn.classList.remove('bg-[var(--secondary)]', 'text-[var(--secondary-foreground)]');
+            showToast('マイクリップシンクを開始しました');
+            return;
+          }
+        } catch (_) {
+          // Graceful fallback to simulated speech rhythm
+        }
+        state.lipSyncMode = 'sim';
+        btn.textContent = 'リップシンク: テスト音声';
+        btn.classList.add('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+        btn.classList.remove('bg-[var(--secondary)]', 'text-[var(--secondary-foreground)]');
+        showToast('テスト会話リズムでリップシンクを再生中');
+      } else {
+        if (state.micStream) {
+          state.micStream.getTracks().forEach(t => t.stop());
+          state.micStream = null;
+          state.micAnalyser = null;
+        }
+        state.lipSyncMode = 'off';
+        btn.textContent = 'リップシンク: OFF';
+        btn.classList.remove('bg-[var(--primary)]', 'text-[var(--primary-foreground)]');
+        btn.classList.add('bg-[var(--secondary)]', 'text-[var(--secondary-foreground)]');
+      }
+    });
+
+    /* ---------------- Physics Controls ---------------- */
+    $('phys-enabled').addEventListener('change', (e) => { state.physics.enabled = e.target.checked; });
+    $('phys-gain').addEventListener('input', (e) => { state.physics.gain = parseFloat(e.target.value); $('phys-gain-val').textContent = state.physics.gain.toFixed(2); });
+    $('phys-stiff').addEventListener('input', (e) => { state.physics.stiffness = parseFloat(e.target.value); $('phys-stiff-val').textContent = String(state.physics.stiffness); });
+    $('phys-damp').addEventListener('input', (e) => { state.physics.damping = parseFloat(e.target.value); $('phys-damp-val').textContent = state.physics.damping.toFixed(1); });
+    $('phys-wind').addEventListener('input', (e) => { state.physics.wind = parseFloat(e.target.value); $('phys-wind-val').textContent = state.physics.wind.toFixed(2); });
+
+    /* ---------------- Tabs (Right Pane & Mobile) ---------------- */
+    document.querySelectorAll('.right-tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.rightTab;
+        document.querySelectorAll('.right-tab-btn').forEach(b => {
+          const active = b.dataset.rightTab === target;
+          b.classList.toggle('border-[var(--primary)]', active);
+          b.classList.toggle('text-[var(--foreground)]', active);
+          b.classList.toggle('border-transparent', !active);
+          b.classList.toggle('text-[var(--muted-foreground)]', !active);
+        });
+        ['params', 'physics', 'guide'].forEach(t => {
+          $(`right-tab-${t}`).classList.toggle('hidden', t !== target);
+        });
+      });
+    });
+
+    document.querySelectorAll('.mobile-pane-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.mobilePane;
+        document.querySelectorAll('.mobile-pane-btn').forEach(b => {
+          const active = b.dataset.mobilePane === target;
+          b.classList.toggle('border-[var(--primary)]', active);
+          b.classList.toggle('text-[var(--foreground)]', active);
+          b.classList.toggle('border-transparent', !active);
+          b.classList.toggle('text-[var(--muted-foreground)]', !active);
+        });
+        const panes = { stage: $('pane-stage'), layers: $('pane-layers'), params: $('pane-params') };
+        for (const [k, el] of Object.entries(panes)) {
+          if (k === target) {
+            el.classList.remove('hidden');
+            el.classList.add('flex');
+          } else {
+            el.classList.add('hidden');
+            el.classList.remove('flex');
+          }
+        }
+        handleResize();
+      });
+    });
+
+    /* ---------------- Canvas Mouse / Touch Interaction ---------------- */
+    stageViewport.addEventListener('pointermove', (e) => {
+      const rect = stageViewport.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (state.draggingPivot) {
+        const layer = getSelectedLayer();
+        if (layer) {
+          const docPt = renderer.screenToDoc(sx, sy, state.docWidth, state.docHeight, state.effectiveScale, state.panX, state.panY);
+          layer.pivotX = Math.max(-0.5, Math.min(1.5, (docPt.x - layer.left) / Math.max(1, layer.width)));
+          layer.pivotY = Math.max(-0.5, Math.min(1.5, (docPt.y - layer.top) / Math.max(1, layer.height)));
+        }
+        return;
+      }
+
+      if (state.panning) {
+        state.panX = state.panStart.origX + (e.clientX - state.panStart.x);
+        state.panY = state.panStart.origY + (e.clientY - state.panStart.y);
+        return;
+      }
+
+      const nx = ((sx / Math.max(1, rect.width)) * 2 - 1);
+      const ny = -((sy / Math.max(1, rect.height)) * 2 - 1);
+      state.cursorNormX = Math.max(-1, Math.min(1, nx));
+      state.cursorNormY = Math.max(-1, Math.min(1, ny));
+    });
+
+    stageViewport.addEventListener('pointerdown', (e) => {
+      const rect = stageViewport.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+
+      if (state.editPivot) {
+        const layer = getSelectedLayer();
+        if (layer) {
+          const pScr = renderer.docToScreen(
+            layer.left + layer.width * layer.pivotX,
+            layer.top + layer.height * layer.pivotY,
+            state.docWidth, state.docHeight, state.effectiveScale, state.panX, state.panY
+          );
+          if (Math.hypot(sx - pScr.x, sy - pScr.y) < 28) {
+            state.draggingPivot = true;
+            stageViewport.setPointerCapture(e.pointerId);
+            return;
+          }
+        }
+      }
+
+      if (e.button === 1 || e.button === 2 || e.shiftKey) {
+        state.panning = true;
+        state.panStart = { x: e.clientX, y: e.clientY, origX: state.panX, origY: state.panY };
+        stageViewport.setPointerCapture(e.pointerId);
+      }
+    });
+
+    stageViewport.addEventListener('pointerup', () => {
+      state.draggingPivot = false;
+      state.panning = false;
+    });
+
+    stageViewport.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.09 : 0.91;
+      state.zoom = Math.max(0.3, Math.min(3.5, state.zoom * factor));
+      updateZoomDisplay();
+    }, { passive: false });
+
+    stageViewport.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    /* ---------------- PSD Upload & Drag-and-Drop ---------------- */
+    async function handlePSDFile(file) {
+      if (!file) return;
+      showToast(`「${file.name}」を解析中…`, 10000);
+      try {
+        const buf = await file.arrayBuffer();
+        const parsed = await PSDParser.parse(buf);
+        loadDocument(parsed, file.name);
+        showToast(`「${file.name}」を読み込みました (${parsed.layers.length}レイヤー自動リグ完了)`);
+      } catch (err) {
+        console.error(err);
+        showToast(`PSD読込エラー: ${err.message}`, 6000);
+      }
+    }
+
+    $('btn-open-psd').addEventListener('click', () => $('psd-file-input').click());
+    $('psd-file-input').addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handlePSDFile(e.target.files[0]);
+        e.target.value = '';
+      }
+    });
+
+    let dragCounter = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      $('drop-overlay').classList.remove('hidden');
+    });
+    window.addEventListener('dragleave', () => {
+      dragCounter--;
+      if (dragCounter <= 0) { dragCounter = 0; $('drop-overlay').classList.add('hidden'); }
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      $('drop-overlay').classList.add('hidden');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handlePSDFile(file);
+    });
+
+    $('btn-autorig').addEventListener('click', () => {
+      if (!state.layers.length) return;
+      const headLayer = state.layers.find(l => AutoRigger.classifyLayer(l, state.docWidth, state.docHeight) === 'head');
+      const headCenter = headLayer
+        ? { x: headLayer.left + headLayer.width * 0.5, y: headLayer.top + headLayer.height * 0.5 }
+        : { x: state.docWidth * 0.5, y: state.docHeight * 0.42 };
+      for (const l of state.layers) {
+        const role = AutoRigger.classifyLayer(l, state.docWidth, state.docHeight);
+        const def = ROLE_DEFAULTS[role] || ROLE_DEFAULTS.other;
+        const p = AutoRigger.computeDefaultPivot(l, role);
+        l.role = role; l.depthZ = def.depthZ; l.physics = def.physics; l.grid = def.grid;
+        l.pivotX = p.x; l.pivotY = p.y; l.headCenter = headCenter;
+      }
+      renderLayerList();
+      syncLayerInspector();
+      showToast('全レイヤーの自動パーツ判定を再実行しました');
+    });
+
+    $('btn-load-sample').addEventListener('click', () => {
+      loadDocument(SampleCharacterBuilder.build(), 'サンプル「ミライ」');
+      showToast('サンプルモデル「ミライ」を読み込みました');
+    });
+
+    /* ---------------- Export Suite (PSD / PNG / WebM / Rig JSON / Standalone HTML) ---------------- */
+    function downloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function exportSamplePSD() {
+      const sample = SampleCharacterBuilder.build();
+      const buf = PSDWriter.write(sample.width, sample.height, sample.layers);
+      downloadBlob(new Blob([buf], { type: 'image/vnd.adobe.photoshop' }), 'sample_mirai_live2d.psd');
+      showToast('サンプルPSD (20レイヤー) をダウンロードしました');
+    }
+
+    $('btn-download-sample-psd').addEventListener('click', exportSamplePSD);
+    $('btn-download-sample-psd-mobile').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      exportSamplePSD();
+    });
+
+    $('btn-export-menu').addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('export-dropdown').classList.toggle('hidden');
+    });
+    window.addEventListener('click', () => $('export-dropdown').classList.add('hidden'));
+
+    // 1) Transparent PNG Export
+    $('btn-export-png').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      renderer.render(state);
+      glCanvas.toBlob((blob) => {
+        if (blob) downloadBlob(blob, `live2d_pose_${Date.now()}.png`);
+        showToast('透過PNGスナップショットを保存しました');
+      }, 'image/png');
+    });
+
+    // 2) WebM 5-Second Animation Recording
+    $('btn-export-webm').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      if (state.isRecording) return;
+      if (typeof MediaRecorder === 'undefined' || !glCanvas.captureStream) {
+        showToast('このブラウザはWebM録画に対応していません');
+        return;
+      }
+      const stream = glCanvas.captureStream(30);
+      const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
+      const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000 });
+      const chunks = [];
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      rec.onstop = () => {
+        state.isRecording = false;
+        $('rec-badge').classList.add('hidden');
+        const blob = new Blob(chunks, { type: mime });
+        downloadBlob(blob, `live2d_animation_${Date.now()}.webm`);
+        showToast('WebMアニメーション動画(5秒)を保存しました');
+      };
+
+      state.isRecording = true;
+      const startTime = performance.now();
+      $('rec-badge').classList.remove('hidden');
+      rec.start();
+      const timer = setInterval(() => {
+        const sec = (performance.now() - startTime) / 1000;
+        $('rec-timer').textContent = `録画中 ${sec.toFixed(1)}s / 5.0s`;
+        if (sec >= 5.0) {
+          clearInterval(timer);
+          if (rec.state === 'recording') rec.stop();
+        }
+      }, 100);
+    });
+
+    // 3) Rig JSON Save & Load
+    $('btn-export-rig').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      const payload = {
+        version: 1,
+        modelName: state.modelName,
+        docWidth: state.docWidth,
+        docHeight: state.docHeight,
+        physics: {
+          enabled: state.physics.enabled,
+          gain: state.physics.gain,
+          stiffness: state.physics.stiffness,
+          damping: state.physics.damping,
+          wind: state.physics.wind
+        },
+        layers: state.layers.map(l => ({
+          name: l.name, visible: l.visible, role: l.role, depthZ: l.depthZ,
+          physics: l.physics, grid: l.grid, opacity: l.opacity, pivotX: l.pivotX, pivotY: l.pivotY
+        }))
+      };
+      downloadBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), `${state.modelName.replace(/[^\w\u3040-\u30ff\u4e00-\u9fff]+/g, '_')}_rig.json`);
+      showToast('リグ設定JSONを保存しました');
+    });
+
+    $('btn-import-rig').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      $('rig-file-input').click();
+    });
+    $('rig-file-input').addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const cfg = JSON.parse(await f.text());
+        if (cfg.physics) Object.assign(state.physics, cfg.physics);
+        if (Array.isArray(cfg.layers)) {
+          for (const saved of cfg.layers) {
+            const match = state.layers.find(l => l.name === saved.name);
+            if (match) {
+              match.visible = saved.visible ?? match.visible;
+              match.role = saved.role ?? match.role;
+              match.depthZ = saved.depthZ ?? match.depthZ;
+              match.physics = saved.physics ?? match.physics;
+              match.grid = saved.grid ?? match.grid;
+              match.opacity = saved.opacity ?? match.opacity;
+              match.pivotX = saved.pivotX ?? match.pivotX;
+              match.pivotY = saved.pivotY ?? match.pivotY;
+            }
+          }
+        }
+        renderLayerList();
+        syncLayerInspector();
+        showToast('リグ設定JSONを読み込みました');
+      } catch (err) {
+        showToast(`JSON読込エラー: ${err.message}`);
+      }
+      e.target.value = '';
+    });
+
+    // 4) Standalone Live2D HTML Viewer Export (OBS Browser Source Ready!)
+    $('btn-export-html').addEventListener('click', () => {
+      $('export-dropdown').classList.add('hidden');
+      const modelPayload = {
+        docWidth: state.docWidth,
+        docHeight: state.docHeight,
+        physics: { gain: state.physics.gain, stiffness: state.physics.stiffness, damping: state.physics.damping, wind: state.physics.wind },
+        layers: state.layers.filter(l => l.visible).map(l => ({
+          left: l.left, top: l.top, width: l.width, height: l.height,
+          role: l.role, depthZ: l.depthZ, physics: l.physics, grid: l.grid,
+          opacity: l.opacity, blendMode: l.blendMode, pivotX: l.pivotX, pivotY: l.pivotY,
+          headCenter: l.headCenter,
+          src: l.canvas.toDataURL('image/png')
+        }))
+      };
+      const viewerHtml = `<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>${state.modelName} — Live2D Viewer</title>
+<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;}canvas{width:100%;height:100%;display:block;}</style></head>
+<body><canvas id="c"></canvas><script>
+const MODEL=${JSON.stringify(modelPayload)};
+const DeformEngine={computeLayerMesh:${DeformEngine.computeLayerMesh.toString()}};
+const PhysicsEngine=${PhysicsEngine.toString()};
+const c=document.getElementById('c');const gl=c.getContext('webgl',{alpha:true,premultipliedAlpha:true,antialias:true});
+const vs='attribute vec2 a_p,a_u;uniform vec2 u_r,u_d;uniform float u_s;varying vec2 v;void main(){vec2 p=(a_p-u_d*0.5)*u_s+u_r*0.5;gl_Position=vec4((p/u_r)*2.0-1.0,0,1);gl_Position.y*=-1.0;v=a_u;}';
+const fs='precision mediump float;varying vec2 v;uniform sampler2D u_t;uniform float u_o;void main(){gl_FragColor=texture2D(u_t,v)*u_o;}';
+const mk=(t,s)=>{const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);return sh;};
+const pr=gl.createProgram();gl.attachShader(pr,mk(gl.VERTEX_SHADER,vs));gl.attachShader(pr,mk(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);gl.useProgram(pr);
+const lp=gl.getAttribLocation(pr,'a_p'),lu=gl.getAttribLocation(pr,'a_u'),ur=gl.getUniformLocation(pr,'u_r'),ud=gl.getUniformLocation(pr,'u_d'),us=gl.getUniformLocation(pr,'u_s'),uo=gl.getUniformLocation(pr,'u_o');
+const pb=gl.createBuffer();gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+const geos=new Map();const getG=n=>{if(geos.has(n))return geos.get(n);const cols=n+1,uv=new Float32Array(cols*cols*2),ix=new Uint16Array(n*n*6);let u=0,k=0;for(let r=0;r<=n;r++)for(let j=0;j<=n;j++){uv[u++]=j/n;uv[u++]=r/n;}for(let r=0;r<n;r++)for(let j=0;j<n;j++){const tl=r*cols+j,tr=tl+1,bl=tl+cols,br=bl+1;ix[k++]=tl;ix[k++]=tr;ix[k++]=bl;ix[k++]=tr;ix[k++]=br;ix[k++]=bl;}const ub=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,ub);gl.bufferData(gl.ARRAY_BUFFER,uv,gl.STATIC_DRAW);const ib=gl.createBuffer();gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,ix,gl.STATIC_DRAW);const g={ub,ib,ic:ix.length,v:new Float32Array(cols*cols*2)};geos.set(n,g);return g;};
+const layers=[];let loaded=0;
+MODEL.layers.forEach((l,i)=>{const img=new Image();img.onload=()=>{const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,img);l.tex=tex;layers[i]=l;if(++loaded===MODEL.layers.length)requestAnimationFrame(loop);};img.src=l.src;});
+let mx=0,my=0,last=performance.now(),blinkT=2.5,bp=0,ba=false;const phys=new PhysicsEngine();Object.assign(phys,MODEL.physics);
+const params={ParamAngleX:0,ParamAngleY:0,ParamAngleZ:0,ParamBodyAngleX:0,ParamBreath:0.5,ParamEyeLOpen:1,ParamEyeROpen:1,ParamEyeBallX:0,ParamEyeBallY:0,ParamBrowLY:0,ParamBrowRY:0,ParamMouthOpenY:0,ParamMouthForm:0.2,ParamCheek:0.45};
+window.addEventListener('pointermove',e=>{mx=(e.clientX/innerWidth)*2-1;my=-((e.clientY/innerHeight)*2-1);});
+function loop(now){const dt=Math.min(0.05,(now-last)/1000);last=now;const t=now/1000;
+const dpr=Math.min(devicePixelRatio||1,2);c.width=innerWidth*dpr;c.height=innerHeight*dpr;gl.viewport(0,0,c.width,c.height);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+params.ParamAngleX+=(mx*24-params.ParamAngleX)*0.12;params.ParamAngleY+=(my*20-params.ParamAngleY)*0.12;params.ParamAngleZ+=(mx*6-params.ParamAngleZ)*0.1;params.ParamBodyAngleX+=(mx*4.5-params.ParamBodyAngleX)*0.08;params.ParamEyeBallX+=(mx*0.85-params.ParamEyeBallX)*0.22;params.ParamEyeBallY+=(my*0.75-params.ParamEyeBallY)*0.22;params.ParamBreath=0.5+0.5*Math.sin(t*2.1);
+blinkT-=dt;if(blinkT<=0&&!ba){ba=true;bp=0;}let bm=1;if(ba){bp+=dt*9;bm=Math.abs(Math.cos(Math.min(Math.PI,bp)));if(bp>=Math.PI){ba=false;blinkT=2.2+Math.random()*3.2;bm=1;}}params.ParamEyeLOpen=bm;params.ParamEyeROpen=bm;
+phys.step(dt,params.ParamAngleX,params.ParamAngleY,params.ParamAngleZ,params.ParamBodyAngleX,t);
+const sc=Math.min((innerWidth-24)/MODEL.docWidth,(innerHeight-24)/MODEL.docHeight);
+gl.uniform2f(ur,innerWidth,innerHeight);gl.uniform2f(ud,MODEL.docWidth,MODEL.docHeight);gl.uniform1f(us,sc);
+for(const l of layers){const g=getG(l.grid||6);DeformEngine.computeLayerMesh(l,MODEL.docWidth,MODEL.docHeight,params,phys,g.v);gl.uniform1f(uo,l.opacity??1);gl.bindTexture(gl.TEXTURE_2D,l.tex);gl.bindBuffer(gl.ARRAY_BUFFER,pb);gl.bufferData(gl.ARRAY_BUFFER,g.v,gl.DYNAMIC_DRAW);gl.enableVertexAttribArray(lp);gl.vertexAttribPointer(lp,2,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ARRAY_BUFFER,g.ub);gl.enableVertexAttribArray(lu);gl.vertexAttribPointer(lu,2,gl.FLOAT,false,0,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,g.ib);gl.drawElements(gl.TRIANGLES,g.ic,gl.UNSIGNED_SHORT,0);}
+requestAnimationFrame(loop);}
+<\/script></body></html>`;
+      downloadBlob(new Blob([viewerHtml], { type: 'text/html' }), `${state.modelName.replace(/[^\w\u3040-\u30ff\u4e00-\u9fff]+/g, '_')}_live2d_viewer.html`);
+      showToast('OBS対応スタンドアロンHTMLビューワーを出力しました');
+    });
+
+    /* ---------------- Main 60fps Animation Loop ---------------- */
+    function handleResize() {
+      const rect = stageViewport.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) renderer.resize(rect.width, rect.height);
+    }
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('themechange', () => renderer.render(state));
+
+    let lastFrame = performance.now();
+    let fpsAccum = 0, fpsCount = 0, fpsDisplay = 60;
+    const micData = new Uint8Array(128);
+
+    function updatePhysicsMeters() {
+      const setMeter = (barId, valId, v) => {
+        const clamped = Math.max(-1, Math.min(1, v));
+        const pct = Math.abs(clamped) * 50;
+        const bar = $(barId);
+        bar.style.left = clamped >= 0 ? '50%' : `${50 - pct}%`;
+        bar.style.width = `${pct}%`;
+        $(valId).textContent = v.toFixed(2);
+      };
+      setMeter('meter-front-bar', 'meter-front-val', state.physics.groups.front.pos);
+      setMeter('meter-back-bar', 'meter-back-val', state.physics.groups.back.pos);
+      setMeter('meter-acc-bar', 'meter-acc-val', state.physics.groups.acc.pos);
+    }
+
+    function tick(now) {
+      const dt = Math.min(0.05, (now - lastFrame) / 1000);
+      lastFrame = now;
+      const t = now / 1000;
+      state.motionTime += dt;
+
+      // 1) Breathing
+      state.params.ParamBreath = 0.5 + 0.5 * Math.sin(t * 2.1);
+
+      // 2) Cursor Tracking + Motion Clips
+      let targetAX = state.params.ParamAngleX;
+      let targetAY = state.params.ParamAngleY;
+      let targetAZ = state.params.ParamAngleZ;
+      let targetBodyX = state.params.ParamBodyAngleX;
+
+      if (state.trackCursor) {
+        targetAX = state.cursorNormX * 25 + Math.sin(t * 0.9) * 2.2;
+        targetAY = state.cursorNormY * 21 + Math.cos(t * 0.7) * 1.6;
+        targetAZ = state.cursorNormX * 7 + Math.sin(t * 0.65) * 1.8;
+        targetBodyX = state.cursorNormX * 5.2 + Math.sin(t * 0.55) * 0.9;
+
+        state.params.ParamEyeBallX += (state.cursorNormX * 0.9 - state.params.ParamEyeBallX) * Math.min(1, dt * 12);
+        state.params.ParamEyeBallY += (state.cursorNormY * 0.8 - state.params.ParamEyeBallY) * Math.min(1, dt * 12);
+      }
+
+      if (state.activeMotion === 'nod') {
+        const w = Math.sin(state.motionTime * 6.5) * Math.exp(-state.motionTime * 0.55);
+        targetAY += w * 18;
+        if (state.motionTime > 2.4) { state.activeMotion = 'idle'; updateMotionButtons(); }
+      } else if (state.activeMotion === 'tilt') {
+        const w = Math.sin(Math.min(Math.PI, state.motionTime * 1.8));
+        targetAZ += w * 22;
+        targetAX += w * 6;
+        if (state.motionTime > 2.2) { state.activeMotion = 'idle'; updateMotionButtons(); }
+      } else if (state.activeMotion === 'happy') {
+        targetAY += Math.sin(state.motionTime * 11) * 10;
+        targetAZ += Math.sin(state.motionTime * 5.5) * 12;
+        targetBodyX += Math.sin(state.motionTime * 5.5) * 4.5;
+        if (state.motionTime > 2.6) { state.activeMotion = 'idle'; updateMotionButtons(); }
+      }
+
+      if (state.trackCursor || state.activeMotion !== 'idle') {
+        const smooth = Math.min(1, dt * 7.5);
+        state.params.ParamAngleX += (targetAX - state.params.ParamAngleX) * smooth;
+        state.params.ParamAngleY += (targetAY - state.params.ParamAngleY) * smooth;
+        state.params.ParamAngleZ += (targetAZ - state.params.ParamAngleZ) * smooth;
+        state.params.ParamBodyAngleX += (targetBodyX - state.params.ParamBodyAngleX) * (smooth * 0.7);
+      }
+
+      // 3) Smooth Expression Interpolation
+      const exprLerp = Math.min(1, dt * 9);
+      for (const key of ['ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'ParamCheek']) {
+        if (state.targetExpr[key] !== undefined) {
+          state.params[key] += (state.targetExpr[key] - state.params[key]) * exprLerp;
+        }
+      }
+
+      // 4) Auto Blink (multiplies cleanly over expression eye openness)
+      let blinkFactor = 1.0;
+      if (state.autoBlink) {
+        const bs = state.blinkState;
+        bs.nextAt -= dt;
+        if (bs.nextAt <= 0 && !bs.active) {
+          bs.active = true;
+          bs.phase = 0;
+        }
+        if (bs.active) {
+          bs.phase += dt * 11.5;
+          blinkFactor = Math.abs(Math.cos(Math.min(Math.PI, bs.phase)));
+          if (bs.phase >= Math.PI) {
+            bs.active = false;
+            bs.nextAt = 2.0 + Math.random() * 3.4;
+            blinkFactor = 1.0;
+          }
+        }
+      }
+      const targetEL = (state.targetExpr.ParamEyeLOpen ?? 1) * blinkFactor;
+      const targetER = (state.targetExpr.ParamEyeROpen ?? 1) * blinkFactor;
+      state.params.ParamEyeLOpen += (targetEL - state.params.ParamEyeLOpen) * Math.min(1, dt * 22);
+      state.params.ParamEyeROpen += (targetER - state.params.ParamEyeROpen) * Math.min(1, dt * 22);
+
+      // 5) Lip-Sync
+      if (state.lipSyncMode === 'mic' && state.micAnalyser) {
+        state.micAnalyser.getByteTimeDomainData(micData);
+        let sum = 0;
+        for (let i = 0; i < micData.length; i++) {
+          const d = (micData[i] - 128) / 128;
+          sum += d * d;
+        }
+        const rms = Math.sqrt(sum / micData.length);
+        const mouthTarget = Math.min(1, Math.max(0, (rms - 0.02) * 7.5));
+        state.params.ParamMouthOpenY += (mouthTarget - state.params.ParamMouthOpenY) * Math.min(1, dt * 20);
+      } else if (state.lipSyncMode === 'sim') {
+        const wave = Math.max(0, Math.sin(t * 11) * 0.55 + Math.sin(t * 17.3) * 0.35 + 0.25);
+        const pause = Math.sin(t * 2.1) > -0.35 ? 1 : 0;
+        const mouthTarget = Math.min(1, wave * pause);
+        state.params.ParamMouthOpenY += (mouthTarget - state.params.ParamMouthOpenY) * Math.min(1, dt * 18);
+      } else if (state.targetExpr.ParamMouthOpenY !== undefined) {
+        state.params.ParamMouthOpenY += (state.targetExpr.ParamMouthOpenY - state.params.ParamMouthOpenY) * exprLerp;
+      }
+
+      // 6) Step Physics
+      state.physics.step(
+        dt,
+        state.params.ParamAngleX,
+        state.params.ParamAngleY,
+        state.params.ParamAngleZ,
+        state.params.ParamBodyAngleX,
+        t
+      );
+
+      // 7) Render WebGL + Gizmos
+      renderer.render(state);
+
+      // 8) Update HUD & Meters (throttled lightly for smooth UI)
+      fpsAccum += dt;
+      fpsCount++;
+      if (fpsAccum >= 0.35) {
+        fpsDisplay = Math.round(fpsCount / fpsAccum);
+        $('stage-stats').textContent = `${fpsDisplay} FPS · ${state.totalTris} tris · ${renderer.useWebGL ? 'WebGL' : '2D'}`;
+        fpsAccum = 0;
+        fpsCount = 0;
+      }
+      if (fpsCount % 3 === 0) {
+        syncParamSliders();
+        updatePhysicsMeters();
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    // Expose diagnostics hook for automated self-test
+    window.__LIVE2D_STUDIO__ = { PSDParser, PSDWriter, SampleCharacterBuilder, AutoRigger, state };
+
+    // Boot Application
+    buildParamSliders();
+    handleResize();
+    loadDocument(SampleCharacterBuilder.build(), 'サンプル「ミライ」');
+    requestAnimationFrame(tick);
+  })();
+  </script>
+</body>
+</html>
